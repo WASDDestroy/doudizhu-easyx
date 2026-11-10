@@ -1,0 +1,38 @@
+/* ============================================================================
+ *  c_compat.c —— 用 C99 编译器编译，只为了证明"对外头文件里没有 C++ 的东西"
+ *
+ *  这是 docs/02-接口约定.md 铁律 1（对外头文件不出现 STL / class）的自动检查：
+ *  哪个头文件混进了 <vector> 或 class，这个文件就编不过。
+ * ========================================================================== */
+#include "ddz_protocol.h"
+#include "ddz_rules.h"
+#include "ddz_bot.h"
+#include "ddz_client.h"
+#include "ddz_server.h"
+
+int ddz_c_compat_probe(void)
+{
+    DdzCombo c;
+    DdzEvent e;
+    DdzBotView v;
+    DdzServerConfig cfg;
+
+    c.type = DDZ_COMBO_SINGLE;
+    c.main = 0;
+    c.len  = 1;
+
+    e.type = DDZ_EV_HAND;
+    e.seat = -1;
+    e.ncards = 0;
+
+    v.seat = 0;
+    v.hand_n = 0;
+
+    cfg.port = DDZ_DEFAULT_PORT;
+    cfg.bot_seats = 0;
+    cfg.first_bidder = -1;
+    cfg.seed = 0;
+    cfg.verbose = 0;
+
+    return c.type + e.type + v.seat + cfg.port;
+}

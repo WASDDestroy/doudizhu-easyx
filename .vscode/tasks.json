@@ -1,0 +1,45 @@
+{
+    // 统一入口：所有编译都走 build.bat，避免"任务面板里一堆 g++ 参数"被改坏。
+    // 队友只需要 Ctrl+Shift+B（默认走 build: all）或从终端敲 build.bat。
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build: all",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: server",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "server"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "run: server",
+            "type": "shell",
+            "command": "${workspaceFolder}\\build\\ddz_server.exe",
+            "args": ["--port", "9527", "--verbose"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "dependsOn": ["build: server"],
+            "group": "test",
+            "presentation": { "reveal": "always", "panel": "dedicated" }
+        },
+        {
+            "label": "build: clean",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "clean"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": []
+        }
+    ]
+}
