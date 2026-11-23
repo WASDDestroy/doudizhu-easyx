@@ -18,8 +18,8 @@ rem ===========================================================================
 setlocal
 pushd "%~dp0"
 
-set "CXX=C:\mingw64\bin\g++.exe"
-set "CC=C:\mingw64\bin\gcc.exe"
+set "CXX=g++.exe"
+set "CC=gcc.exe"
 set "INC=-Iinclude -Isrc -Isrc\net -Isrc\server"
 set "BASE=-std=c++17 -O2 -Wall -Wextra -static-libgcc -static-libstdc++"
 set "NET=-lws2_32"
