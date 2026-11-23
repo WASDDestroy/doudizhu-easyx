@@ -1,0 +1,79 @@
+#ifndef DDZ_GUI_UI_COMMON_H
+#define DDZ_GUI_UI_COMMON_H
+
+/* winsock2.h must be included before windows.h and easyx.h */
+#include <winsock2.h>
+#include <windows.h>
+#include <easyx.h>
+#include <stdint.h>
+#include <wchar.h>
+
+/* Layout rectangle */
+typedef struct {
+    int x;
+    int y;
+    int w;
+    int h;
+} UiRect;
+
+/* Screen modes */
+enum UiScreenMode {
+    UI_SCREEN_WINDOWED   = 0,
+    UI_SCREEN_BORDERLESS = 1,
+    UI_SCREEN_FULLSCREEN = 2
+};
+
+/* Menu / Settings / Credits palette */
+#define UI_COL_BG             RGB(18, 24, 34)
+#define UI_COL_PANEL          RGB(28, 37, 52)
+#define UI_COL_PANEL_ALT      RGB(36, 47, 66)
+#define UI_COL_BORDER         RGB(68, 86, 114)
+#define UI_COL_ACCENT         RGB(224, 174, 52)
+#define UI_COL_ACCENT_HOVER   RGB(245, 198, 82)
+#define UI_COL_PRIMARY_BTN    RGB(38, 134, 98)
+#define UI_COL_PRIMARY_HOVER  RGB(52, 162, 120)
+#define UI_COL_PRIMARY_PRESS  RGB(28, 104, 76)
+#define UI_COL_BTN            RGB(48, 60, 82)
+#define UI_COL_BTN_HOVER      RGB(66, 82, 110)
+#define UI_COL_BTN_PRESS      RGB(36, 46, 64)
+#define UI_COL_BTN_DISABLED   RGB(38, 44, 56)
+#define UI_COL_TEXT           RGB(240, 244, 250)
+#define UI_COL_TEXT_MUTED     RGB(154, 168, 190)
+#define UI_COL_TEXT_DARK      RGB(24, 28, 36)
+#define UI_COL_DANGER         RGB(214, 66, 74)
+#define UI_COL_WARN           RGB(238, 168, 48)
+#define UI_COL_SUCCESS        RGB(68, 190, 124)
+
+/* Game table felt palette */
+#define UI_COL_TABLE_OUTER    RGB(16, 46, 32)
+#define UI_COL_TABLE_FELT     RGB(22, 86, 56)
+#define UI_COL_TABLE_RIM      RGB(92, 58, 32)
+#define UI_COL_TABLE_LINE     RGB(42, 118, 82)
+
+/* Card palette */
+#define UI_COL_CARD_BG        RGB(252, 250, 244)
+#define UI_COL_CARD_BORDER    RGB(170, 165, 155)
+#define UI_COL_CARD_DIM_BG    RGB(146, 154, 168)
+#define UI_COL_CARD_DIM_BDR   RGB(86, 94, 108)
+#define UI_COL_CARD_BOMB_BG   RGB(255, 246, 206)
+#define UI_COL_CARD_RED       RGB(198, 38, 44)
+#define UI_COL_CARD_BLACK     RGB(28, 32, 38)
+#define UI_COL_CARD_BACK_OUT  RGB(28, 64, 126)
+#define UI_COL_CARD_BACK_IN   RGB(44, 92, 170)
+
+UiRect ui_rect_make(int x, int y, int w, int h);
+int    ui_rect_contains(const UiRect* r, int px, int py);
+
+void   ui_utf8_to_wide(const char* src, wchar_t* dst, int cap);
+void   ui_wide_to_utf8(const wchar_t* src, char* dst, int cap);
+
+void   ui_set_font(int height, int bold);
+void   ui_draw_text_rect(const UiRect* r, const wchar_t* text,
+                         COLORREF color, int font_h, int bold, UINT align);
+
+void   ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius);
+
+void   ui_apply_screen_mode(int mode, int windowed_w, int windowed_h,
+                            int* out_w, int* out_h);
+
+#endif /* DDZ_GUI_UI_COMMON_H */

@@ -1,0 +1,55 @@
+#ifndef DDZ_GUI_PAGE_MENU_H
+#define DDZ_GUI_PAGE_MENU_H
+
+#include "app_state.h"
+#include "scaffold_menu.h"
+#include "widgets/widget_button.h"
+#include "widgets/widget_textview.h"
+
+typedef enum {
+    MENU_ACT_NONE         = 0,
+    MENU_ACT_START_SINGLE = 1,
+    MENU_ACT_HOST_LAN     = 2,
+    MENU_ACT_JOIN_LAN     = 3,
+    MENU_ACT_GO_SETTINGS  = 4,
+    MENU_ACT_GO_CREDITS   = 5,
+    MENU_ACT_EXIT         = 6
+} MenuAction;
+
+typedef struct {
+    MenuScaffold   sc;
+    WidgetButton   btn_single;
+    WidgetButton   btn_lan;
+    WidgetButton   btn_settings;
+    WidgetButton   btn_credits;
+    WidgetButton   btn_exit;
+    WidgetTextView tv_nick;
+    WidgetTextView tv_hint;
+
+    /* Right-pane LAN sub-panel controls */
+    int            show_lan_panel;
+    WidgetButton   btn_lan_close;
+    WidgetButton   btn_edit_nick;
+    WidgetButton   btn_bot_cycle;
+    WidgetButton   btn_host_port;
+    WidgetButton   btn_host_start;
+    WidgetButton   btn_join_ip;
+    WidgetButton   btn_join_port;
+    WidgetButton   btn_join_start;
+    wchar_t        lan_error[128];
+    char           local_ip[64];
+
+    /* Optional external hero image flag */
+    int            has_hero_img;
+
+    /* Pending action from right-pane clicks */
+    MenuAction     pending_action;
+} PageMenu;
+
+void       page_menu_init(PageMenu* pm, AppState* app);
+void       page_menu_layout(PageMenu* pm, int win_w, int win_h);
+void       page_menu_set_error(PageMenu* pm, const wchar_t* err_msg);
+MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg);
+void       page_menu_draw(const PageMenu* pm, const AppState* app);
+
+#endif /* DDZ_GUI_PAGE_MENU_H */

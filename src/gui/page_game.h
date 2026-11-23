@@ -1,0 +1,86 @@
+#ifndef DDZ_GUI_PAGE_GAME_H
+#define DDZ_GUI_PAGE_GAME_H
+
+#include "app_state.h"
+#include "scaffold_game.h"
+#include "ddz_rules.h"
+#include "widgets/widget_button.h"
+#include "widgets/widget_hand.h"
+#include "widgets/widget_avatar.h"
+#include "widgets/widget_timer.h"
+
+typedef enum {
+    GAME_ACT_NONE      = 0,
+    GAME_ACT_BACK_MENU = 1
+} GameAction;
+
+typedef struct {
+    GameScaffold gs;
+    WidgetHand   hand;
+    WidgetAvatar avatar_left;
+    WidgetAvatar avatar_right;
+    WidgetAvatar avatar_self;
+    WidgetTimer  timer;
+
+    WidgetButton btn_leave;
+    WidgetButton btn_sort;
+
+    /* Waiting / Over buttons */
+    WidgetButton btn_ready;
+    WidgetButton btn_fill_bots;
+    WidgetButton btn_again;
+    WidgetButton btn_back_menu;
+
+    /* Bidding buttons */
+    WidgetButton btn_bid0;
+    WidgetButton btn_bid1;
+    WidgetButton btn_bid2;
+    WidgetButton btn_bid3;
+
+    /* Playing buttons */
+    WidgetButton btn_play;
+    WidgetButton btn_pass;
+    WidgetButton btn_hint;
+
+    /* Session & table state */
+    int          auto_ready;
+    int          ready_sent;
+    int          disconnected;
+    int          round_over;
+    int          win_side;
+    int          win_seat;
+
+    int          has_landlord_cards;
+    int          landlord_cards[3];
+
+    int          seat_occupied[DDZ_NUM_SEATS];
+    wchar_t      seat_names[DDZ_NUM_SEATS][DDZ_NICK_LEN];
+    int          seat_action[DDZ_NUM_SEATS]; /* 0=none, 1=played, 2=passed, 3=bid */
+    int          seat_played[DDZ_NUM_SEATS][DDZ_MAX_HAND];
+    int          seat_played_n[DDZ_NUM_SEATS];
+    int          seat_bid_score[DDZ_NUM_SEATS];
+
+    int          top_bid;
+    int          turn_lead;
+    int          last_play_seat;
+    DdzCombo     last_combo;
+
+    wchar_t      status_banner[128];
+    wchar_t      toast_msg[128];
+    DWORD        toast_expire_tick;
+    char         host_ip_display[64];
+} PageGame;
+
+void       page_game_init(PageGame* pg, int win_w, int win_h);
+void       page_game_layout(PageGame* pg, int win_w, int win_h);
+
+int        page_game_start_single(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
+int        page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
+int        page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
+void       page_game_stop(PageGame* pg, AppState* app);
+
+void       page_game_update(PageGame* pg, AppState* app);
+GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg);
+void       page_game_draw(const PageGame* pg, const AppState* app);
+
+#endif /* DDZ_GUI_PAGE_GAME_H */

@@ -33,6 +33,7 @@ struct DdzServer {
     DdzOutbox*      out;          /* 64KB，放堆上 */
 
     volatile int    running;
+    volatile int    fill_bots_req;
     std::thread*    th;
     char            err[256];
     int             round_no;
@@ -348,8 +349,15 @@ static void handle_line(DdzServer* s, int seat, char* line)
 
         {
             char buf[DDZ_LINE_MAX];
+            int k;
             std::snprintf(buf, sizeof(buf), "HELLO %d %d", DDZ_PROTOCOL_VERSION, seat);
             deliver(s, seat, buf);
+            for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+                if (k != seat && (s->joined[k] || s->is_bot[k])) {
+                    std::snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
+                    deliver(s, seat, buf);
+                }
+            }
         }
         broadcast(s, "SEAT %d %s", seat, s->nick[seat]);
         check_start(s);
@@ -509,6 +517,20 @@ static void step(DdzServer* s)
         }
     }
 
+    if (s->fill_bots_req) {
+        s->fill_bots_req = 0;
+        if (game_phase(s->game) == DDZ_PHASE_WAITING) {
+            for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+                if (!s->is_bot[i] && !s->joined[i]) {
+                    s->is_bot[i] = 1;
+                    s->ready[i] = 1;
+                    std::snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+                    broadcast(s, "SEAT %d %s", i, s->nick[i]);
+                }
+            }
+        }
+    }
+
     check_start(s);
     drive_bots(s);
 }
@@ -531,6 +553,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     if (s->cfg.bot_seats > 7) s->cfg.bot_seats = 7;
 
     s->running = 0;
+    s->fill_bots_req = 0;
     s->th = NULL;
     s->round_no = 0;
 
@@ -552,7 +575,11 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         s->ready[i] = s->is_bot[i] ? 1 : 0;
         s->joined[i] = 0;
         s->conn[i] = NULL;
-        s->nick[i][0] = '\0';
+        if (s->is_bot[i]) {
+            std::snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+        } else {
+            s->nick[i][0] = '\0';
+        }
     }
 
     s->lst = net_listen(s->cfg.port);
@@ -603,6 +630,13 @@ void ddz_server_stop(DdzServer* s)
 {
     if (!s) return;
     s->running = 0;
+}
+
+int ddz_server_fill_bots(DdzServer* s)
+{
+    if (!s) return -1;
+    s->fill_bots_req = 1;
+    return 0;
 }
 
 void ddz_server_free(DdzServer* s)

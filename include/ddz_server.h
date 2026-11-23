@@ -33,6 +33,9 @@ int         ddz_server_start_async(DdzServer* s);
 void        ddz_server_stop(DdzServer* s);
 void        ddz_server_free(DdzServer* s);
 
+/* 在等待阶段将所有空余座位（未入座的人类位）补位为机器人并尝试开局 */
+int         ddz_server_fill_bots(DdzServer* s);
+
 const char* ddz_server_last_error(void);
 
 #ifdef __cplusplus

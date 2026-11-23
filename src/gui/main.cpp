@@ -1,0 +1,152 @@
+#include "app_state.h"
+#include "page_menu.h"
+#include "page_settings.h"
+#include "page_credits.h"
+#include "page_game.h"
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    AppState     app;
+    PageMenu     menu;
+    PageSettings settings;
+    PageCredits  credits;
+    PageGame     game;
+} GuiContext;
+
+static void relayout_all_pages(GuiContext* ctx)
+{
+    page_menu_layout(&ctx->menu, ctx->app.win_w, ctx->app.win_h);
+    page_settings_layout(&ctx->settings, ctx->app.win_w, ctx->app.win_h);
+    page_credits_layout(&ctx->credits, ctx->app.win_w, ctx->app.win_h);
+    page_game_layout(&ctx->game, ctx->app.win_w, ctx->app.win_h);
+}
+
+static void handle_message(GuiContext* ctx, const ExMessage* msg)
+{
+    switch (ctx->app.current_page) {
+    case PAGE_MENU: {
+        MenuAction act = page_menu_handle(&ctx->menu, &ctx->app, msg);
+        wchar_t err[128] = L"";
+        if (act == MENU_ACT_START_SINGLE) {
+            if (page_game_start_single(&ctx->game, &ctx->app, err, 128)) {
+                ctx->app.current_page = PAGE_GAME;
+            } else {
+                page_menu_set_error(&ctx->menu, err);
+            }
+        } else if (act == MENU_ACT_HOST_LAN) {
+            if (page_game_start_host(&ctx->game, &ctx->app, err, 128)) {
+                ctx->app.current_page = PAGE_GAME;
+            } else {
+                page_menu_set_error(&ctx->menu, err);
+            }
+        } else if (act == MENU_ACT_JOIN_LAN) {
+            if (page_game_start_join(&ctx->game, &ctx->app, err, 128)) {
+                ctx->app.current_page = PAGE_GAME;
+            } else {
+                page_menu_set_error(&ctx->menu, err);
+            }
+        } else if (act == MENU_ACT_GO_SETTINGS) {
+            ctx->app.current_page = PAGE_SETTINGS;
+        } else if (act == MENU_ACT_GO_CREDITS) {
+            ctx->app.current_page = PAGE_CREDITS;
+        } else if (act == MENU_ACT_EXIT) {
+            ctx->app.running = 0;
+        }
+        break;
+    }
+
+    case PAGE_SETTINGS: {
+        SettingsAction act = page_settings_handle(&ctx->settings, &ctx->app, msg);
+        if (act == SETTINGS_ACT_BACK) {
+            ctx->app.current_page = PAGE_MENU;
+        } else if (act == SETTINGS_ACT_RESIZED) {
+            relayout_all_pages(ctx);
+        }
+        break;
+    }
+
+    case PAGE_CREDITS:
+        if (page_credits_handle(&ctx->credits, msg) == CREDITS_ACT_BACK) {
+            ctx->app.current_page = PAGE_MENU;
+        }
+        break;
+
+    case PAGE_GAME:
+        if (page_game_handle(&ctx->game, &ctx->app, msg) == GAME_ACT_BACK_MENU) {
+            ctx->app.current_page = PAGE_MENU;
+        }
+        break;
+    }
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+                   LPSTR lpCmdLine, int nCmdShow)
+{
+    static GuiContext ctx;
+    ExMessage msg;
+    (void)hInstance;
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    (void)nCmdShow;
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.app.current_page = PAGE_MENU;
+    ctx.app.running = 1;
+    ctx.app.win_w = 1280;
+    ctx.app.win_h = 720;
+
+    ctx.app.settings.music_volume = 70;
+    ctx.app.settings.sfx_volume = 80;
+    ctx.app.settings.muted = 0;
+    ctx.app.settings.anim_quality = 0;
+    ctx.app.settings.screen_mode = UI_SCREEN_WINDOWED;
+    ctx.app.settings.resolution_idx = 0;
+
+    strncpy(ctx.app.lan.nick, "Player", DDZ_NICK_LEN - 1);
+    strncpy(ctx.app.lan.host_ip, "127.0.0.1", sizeof(ctx.app.lan.host_ip) - 1);
+    ctx.app.lan.port = DDZ_DEFAULT_PORT;
+    ctx.app.lan.host_bot_count = 0;
+
+    initgraph(ctx.app.win_w, ctx.app.win_h);
+    SetWindowTextW(GetHWnd(), L"斗地主 EasyX 客户端 (dev-backup)");
+    BeginBatchDraw();
+
+    page_menu_init(&ctx.menu, &ctx.app);
+    page_settings_init(&ctx.settings, &ctx.app);
+    page_credits_init(&ctx.credits, ctx.app.win_w, ctx.app.win_h);
+    page_game_init(&ctx.game, ctx.app.win_w, ctx.app.win_h);
+
+    while (ctx.app.running) {
+        HWND hwnd = GetHWnd();
+        if (hwnd && !IsWindow(hwnd)) {
+            break;
+        }
+
+        while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
+            handle_message(&ctx, &msg);
+        }
+
+        if (!ctx.app.running) break;
+
+        if (ctx.app.current_page == PAGE_GAME) {
+            page_game_update(&ctx.game, &ctx.app);
+        }
+
+        switch (ctx.app.current_page) {
+        case PAGE_MENU:     page_menu_draw(&ctx.menu, &ctx.app); break;
+        case PAGE_SETTINGS: page_settings_draw(&ctx.settings, &ctx.app); break;
+        case PAGE_CREDITS:  page_credits_draw(&ctx.credits); break;
+        case PAGE_GAME:     page_game_draw(&ctx.game, &ctx.app); break;
+        }
+
+        FlushBatchDraw();
+        Sleep(10);
+    }
+
+    page_game_stop(&ctx.game, &ctx.app);
+    EndBatchDraw();
+    closegraph();
+    return 0;
+}

@@ -1,0 +1,830 @@
+#include "page_game.h"
+#include "widgets/widget_card.h"
+#include "tcp.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+static const wchar_t* err_code_to_zh(int code)
+{
+    switch (code) {
+    case DDZ_ERR_LINE_TOO_LONG:  return L"指令过长（连接已断开）";
+    case DDZ_ERR_BAD_COMMAND:    return L"指令有误";
+    case DDZ_ERR_NOT_JOINED:     return L"请先加入房间";
+    case DDZ_ERR_NOT_YOUR_TURN:  return L"还没轮到你";
+    case DDZ_ERR_BAD_PHASE:      return L"当前阶段不能这么做";
+    case DDZ_ERR_ROOM_FULL:      return L"房间已满";
+    case DDZ_ERR_BAD_SEAT:       return L"座位错误";
+    case DDZ_ERR_ALREADY_JOINED: return L"你已经加入过了";
+    case DDZ_ERR_BAD_COMBO:      return L"选中的牌型不合法";
+    case DDZ_ERR_CARD_NOT_OWNED: return L"手牌校验失败";
+    case DDZ_ERR_CANNOT_BEAT:    return L"压不过上家的牌";
+    case DDZ_ERR_MUST_BEAT:      return L"首出时必须出牌";
+    case DDZ_ERR_BAD_BID:        return L"叫分必须高于当前最高分";
+    default:                     return L"服务器内部错误";
+    }
+}
+
+static void show_toast(PageGame* pg, const wchar_t* msg)
+{
+    if (!pg || !msg) return;
+    wcsncpy(pg->toast_msg, msg, 127);
+    pg->toast_msg[127] = L'\0';
+    pg->toast_expire_tick = GetTickCount() + 2600;
+}
+
+static void reset_table_state(PageGame* pg)
+{
+    int i;
+    pg->ready_sent = 0;
+    pg->disconnected = 0;
+    pg->round_over = 0;
+    pg->win_side = 0;
+    pg->win_seat = -1;
+    pg->has_landlord_cards = 0;
+    pg->top_bid = 0;
+    pg->turn_lead = 1;
+    pg->last_play_seat = -1;
+    memset(&pg->last_combo, 0, sizeof(pg->last_combo));
+    memset(pg->landlord_cards, 0, sizeof(pg->landlord_cards));
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        pg->seat_occupied[i] = 0;
+        pg->seat_names[i][0] = L'\0';
+        pg->seat_action[i] = 0;
+        pg->seat_played_n[i] = 0;
+        pg->seat_bid_score[i] = 0;
+    }
+    widget_hand_set_cards(&pg->hand, NULL, 0);
+    widget_timer_stop(&pg->timer);
+    pg->toast_msg[0] = L'\0';
+    pg->toast_expire_tick = 0;
+    wcsncpy(pg->status_banner, L"正在连接牌桌...", 127);
+    pg->status_banner[127] = L'\0';
+}
+
+static void refresh_seat_names(PageGame* pg, DdzClient* cli)
+{
+    int i;
+    char buf[DDZ_NICK_LEN];
+    if (!pg || !cli) return;
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        if (ddz_client_nick(cli, i, buf, sizeof(buf)) > 0) {
+            pg->seat_occupied[i] = 1;
+            ui_utf8_to_wide(buf, pg->seat_names[i], DDZ_NICK_LEN);
+        }
+    }
+}
+
+static int count_empty_seats(const PageGame* pg)
+{
+    int i, empty = 0;
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        if (!pg->seat_occupied[i]) ++empty;
+    }
+    return empty;
+}
+
+static void layout_center_buttons(PageGame* pg)
+{
+    UiRect ar = pg->gs.center_action_rect;
+    int cx = ar.x + ar.w / 2;
+    int y = ar.y;
+    int h = 44;
+
+    /* Waiting buttons */
+    widget_button_init(&pg->btn_ready, ui_rect_make(cx - 170, y, 150, h), L"准备开局", 1);
+    widget_button_init(&pg->btn_fill_bots, ui_rect_make(cx + 10, y, 180, h), L"机器人补位开局", 0);
+
+    /* Over buttons */
+    widget_button_init(&pg->btn_again, ui_rect_make(cx - 165, y, 150, h), L"再来一局", 1);
+    widget_button_init(&pg->btn_back_menu, ui_rect_make(cx + 15, y, 150, h), L"返回主菜单", 0);
+
+    /* Bidding buttons (4 buttons) */
+    {
+        int bw = 96;
+        int gap = 14;
+        int sx = cx - (bw * 4 + gap * 3) / 2;
+        widget_button_init(&pg->btn_bid0, ui_rect_make(sx, y, bw, h), L"不叫", 0);
+        widget_button_init(&pg->btn_bid1, ui_rect_make(sx + (bw + gap) * 1, y, bw, h), L"1 分", 0);
+        widget_button_init(&pg->btn_bid2, ui_rect_make(sx + (bw + gap) * 2, y, bw, h), L"2 分", 0);
+        widget_button_init(&pg->btn_bid3, ui_rect_make(sx + (bw + gap) * 3, y, bw, h), L"3 分", 1);
+    }
+
+    /* Playing buttons (3 buttons) */
+    {
+        int bw = 112;
+        int gap = 18;
+        int sx = cx - (bw * 3 + gap * 2) / 2;
+        widget_button_init(&pg->btn_pass, ui_rect_make(sx, y, bw, h), L"PASS", 0);
+        widget_button_init(&pg->btn_hint, ui_rect_make(sx + (bw + gap) * 1, y, bw, h), L"提示", 0);
+        widget_button_init(&pg->btn_play, ui_rect_make(sx + (bw + gap) * 2, y, bw, h), L"出牌", 1);
+    }
+}
+
+void page_game_init(PageGame* pg, int win_w, int win_h)
+{
+    if (!pg) return;
+    memset(pg, 0, sizeof(*pg));
+    game_scaffold_layout(&pg->gs, win_w, win_h);
+    widget_hand_init(&pg->hand, pg->gs.hand_rect);
+    widget_avatar_init(&pg->avatar_left, pg->gs.left_avatar_rect, 0, 1);
+    widget_avatar_init(&pg->avatar_right, pg->gs.right_avatar_rect, 0, 2);
+    widget_avatar_init(&pg->avatar_self, pg->gs.self_avatar_rect, 1, 0);
+    widget_timer_init(&pg->timer, pg->gs.timer_rect);
+
+    widget_button_init(&pg->btn_leave, pg->gs.btn_leave_rect, L"返回菜单", 0);
+    widget_button_init(&pg->btn_sort, pg->gs.sort_btn_rect, L"一键理牌", 0);
+    layout_center_buttons(pg);
+    reset_table_state(pg);
+}
+
+void page_game_layout(PageGame* pg, int win_w, int win_h)
+{
+    if (!pg) return;
+    game_scaffold_layout(&pg->gs, win_w, win_h);
+    widget_hand_set_area(&pg->hand, pg->gs.hand_rect);
+    pg->avatar_left.rect = pg->gs.left_avatar_rect;
+    pg->avatar_right.rect = pg->gs.right_avatar_rect;
+    pg->avatar_self.rect = pg->gs.self_avatar_rect;
+    pg->timer.rect = pg->gs.timer_rect;
+    pg->btn_leave.rect = pg->gs.btn_leave_rect;
+    pg->btn_sort.rect = pg->gs.sort_btn_rect;
+    layout_center_buttons(pg);
+}
+
+static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_mask,
+                                          int base_port, int try_fallback,
+                                          int auto_ready, wchar_t* err_buf, int err_cap)
+{
+    DdzServerConfig cfg;
+    int port = base_port;
+    int tries = try_fallback ? 10 : 1;
+    int i;
+
+    page_game_stop(pg, app);
+    reset_table_state(pg);
+    pg->auto_ready = auto_ready;
+
+    for (i = 0; i < tries; ++i) {
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.port = port + i;
+        cfg.bot_seats = bot_mask;
+        cfg.first_bidder = -1;
+        cfg.seed = 0;
+        cfg.verbose = 0;
+        app->local_server = ddz_server_new(&cfg);
+        if (app->local_server) {
+            app->server_port = cfg.port;
+            break;
+        }
+    }
+
+    if (!app->local_server) {
+        if (err_buf && err_cap > 0) {
+            swprintf(err_buf, err_cap, L"本地服务端启动失败 (端口 %d 被占用)", base_port);
+        }
+        return 0;
+    }
+
+    if (ddz_server_start_async(app->local_server) != 0) {
+        if (err_buf && err_cap > 0) {
+            wcsncpy(err_buf, L"无法启动服务端线程", err_cap - 1);
+            err_buf[err_cap - 1] = L'\0';
+        }
+        page_game_stop(pg, app);
+        return 0;
+    }
+
+    Sleep(30);
+
+    app->client = ddz_client_new();
+    if (!app->client ||
+        ddz_client_connect(app->client, "127.0.0.1", app->server_port, app->lan.nick) != 0) {
+        if (err_buf && err_cap > 0) {
+            wcsncpy(err_buf, L"连接本地服务端失败", err_cap - 1);
+            err_buf[err_cap - 1] = L'\0';
+        }
+        page_game_stop(pg, app);
+        return 0;
+    }
+
+    net_init();
+    net_local_ip(pg->host_ip_display, sizeof(pg->host_ip_display));
+    net_shutdown();
+
+    return 1;
+}
+
+int page_game_start_single(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
+{
+    app->is_hosting_lan = 0;
+    return start_local_server_and_connect(pg, app, 6, 19527, 1, 1, err_buf, err_cap);
+}
+
+int page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
+{
+    int mask = 0;
+    if (app->lan.host_bot_count == 1) mask = 4;      /* Seat 2 is bot */
+    else if (app->lan.host_bot_count >= 2) mask = 6; /* Seats 1, 2 are bots */
+    app->is_hosting_lan = 1;
+    return start_local_server_and_connect(pg, app, mask, app->lan.port, 0, 0, err_buf, err_cap);
+}
+
+int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
+{
+    page_game_stop(pg, app);
+    reset_table_state(pg);
+    app->is_hosting_lan = 0;
+    app->server_port = app->lan.port;
+    pg->auto_ready = 0;
+    strncpy(pg->host_ip_display, app->lan.host_ip, sizeof(pg->host_ip_display) - 1);
+    pg->host_ip_display[sizeof(pg->host_ip_display) - 1] = '\0';
+
+    app->client = ddz_client_new();
+    if (!app->client) {
+        if (err_buf && err_cap > 0) {
+            wcsncpy(err_buf, L"创建客户端失败", err_cap - 1);
+            err_buf[err_cap - 1] = L'\0';
+        }
+        return 0;
+    }
+
+    if (ddz_client_connect(app->client, app->lan.host_ip, app->lan.port, app->lan.nick) != 0) {
+        if (err_buf && err_cap > 0) {
+            wchar_t werr[96];
+            ui_utf8_to_wide(ddz_client_last_error(app->client), werr, 96);
+            swprintf(err_buf, err_cap, L"连接 %hs:%d 失败: %s",
+                     app->lan.host_ip, app->lan.port, werr);
+        }
+        page_game_stop(pg, app);
+        return 0;
+    }
+    return 1;
+}
+
+void page_game_stop(PageGame* pg, AppState* app)
+{
+    if (app) {
+        if (app->client) {
+            ddz_client_free(app->client);
+            app->client = NULL;
+        }
+        if (app->local_server) {
+            ddz_server_stop(app->local_server);
+            ddz_server_free(app->local_server);
+            app->local_server = NULL;
+        }
+        app->is_hosting_lan = 0;
+    }
+    if (pg) {
+        widget_timer_stop(&pg->timer);
+    }
+}
+
+static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
+{
+    int i;
+    switch (e->type) {
+    case DDZ_EV_CONNECTED:
+        refresh_seat_names(pg, app->client);
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_occupied[e->seat] = 1;
+        }
+        if (pg->auto_ready) {
+            ddz_client_ready(app->client);
+            pg->ready_sent = 1;
+            wcsncpy(pg->status_banner, L"已入座并准备，正在开局...", 127);
+        } else {
+            wcsncpy(pg->status_banner, L"已加入房间，请点击准备开局", 127);
+        }
+        break;
+
+    case DDZ_EV_SEAT:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_occupied[e->seat] = 1;
+            ui_utf8_to_wide(e->text, pg->seat_names[e->seat], DDZ_NICK_LEN);
+        }
+        break;
+
+    case DDZ_EV_SEAT_LEAVE:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_occupied[e->seat] = 0;
+            pg->seat_names[e->seat][0] = L'\0';
+        }
+        show_toast(pg, L"有玩家离开了房间");
+        break;
+
+    case DDZ_EV_START:
+        pg->round_over = 0;
+        pg->ready_sent = 0;
+        pg->has_landlord_cards = 0;
+        pg->top_bid = 0;
+        pg->turn_lead = 1;
+        pg->last_play_seat = -1;
+        memset(&pg->last_combo, 0, sizeof(pg->last_combo));
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            pg->seat_action[i] = 0;
+            pg->seat_played_n[i] = 0;
+            pg->seat_bid_score[i] = 0;
+        }
+        refresh_seat_names(pg, app->client);
+        wcsncpy(pg->status_banner, L"牌局开始，进入叫地主阶段", 127);
+        break;
+
+    case DDZ_EV_HAND:
+        widget_hand_set_cards(&pg->hand, e->cards, e->ncards);
+        break;
+
+    case DDZ_EV_BID_TURN:
+        pg->top_bid = e->value;
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_action[e->seat] = 0;
+        }
+        widget_timer_start(&pg->timer, 20);
+        if (e->seat == ddz_client_my_seat(app->client)) {
+            wcsncpy(pg->status_banner, L"轮到你叫地主", 127);
+        } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            swprintf(pg->status_banner, 128, L"等待 %s 叫分...",
+                     pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家");
+        }
+        break;
+
+    case DDZ_EV_BID_DONE:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_action[e->seat] = 3;
+            pg->seat_bid_score[e->seat] = e->value;
+        }
+        break;
+
+    case DDZ_EV_LANDLORD:
+        pg->has_landlord_cards = 1;
+        for (i = 0; i < 3; ++i) {
+            pg->landlord_cards[i] = e->cards[i];
+        }
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            pg->seat_action[i] = 0;
+            pg->seat_played_n[i] = 0;
+        }
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            swprintf(pg->status_banner, 128, L"%s 成为地主 (底分 %d)",
+                     pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家",
+                     e->value);
+        }
+        break;
+
+    case DDZ_EV_REDEAL:
+        pg->has_landlord_cards = 0;
+        pg->top_bid = 0;
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            pg->seat_action[i] = 0;
+            pg->seat_played_n[i] = 0;
+            pg->seat_bid_score[i] = 0;
+        }
+        show_toast(pg, L"三家都不叫地主，重新发牌！");
+        break;
+
+    case DDZ_EV_TURN:
+        pg->turn_lead = e->lead;
+        pg->last_play_seat = e->last_seat;
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_action[e->seat] = 0;
+            pg->seat_played_n[e->seat] = 0;
+        }
+        if (!e->lead) {
+            pg->last_combo.type = e->last_type;
+            pg->last_combo.main = e->last_main;
+            pg->last_combo.len  = e->last_len;
+        } else {
+            memset(&pg->last_combo, 0, sizeof(pg->last_combo));
+        }
+        widget_timer_start(&pg->timer, 30);
+        if (e->seat == ddz_client_my_seat(app->client)) {
+            wcsncpy(pg->status_banner,
+                    e->lead ? L"轮到你首出，请选择要出的牌" : L"轮到你出牌，请选择压牌或 PASS",
+                    127);
+        } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            swprintf(pg->status_banner, 128, L"等待 %s 出牌...",
+                     pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家");
+        }
+        break;
+
+    case DDZ_EV_PLAYED:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_action[e->seat] = 1;
+            pg->seat_played_n[e->seat] = e->ncards;
+            for (i = 0; i < e->ncards && i < DDZ_MAX_HAND; ++i) {
+                pg->seat_played[e->seat][i] = e->cards[i];
+            }
+        }
+        if (e->seat == ddz_client_my_seat(app->client)) {
+            widget_hand_clear_selection(&pg->hand);
+        }
+        break;
+
+    case DDZ_EV_PASSED:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            pg->seat_action[e->seat] = 2;
+            pg->seat_played_n[e->seat] = 0;
+        }
+        break;
+
+    case DDZ_EV_MULT:
+        show_toast(pg, L"炸弹/王炸！全场倍数翻倍！");
+        break;
+
+    case DDZ_EV_OVER:
+        pg->round_over = 1;
+        pg->win_side = e->value;
+        pg->win_seat = e->seat;
+        widget_timer_stop(&pg->timer);
+        {
+            int my_seat = ddz_client_my_seat(app->client);
+            int ll = ddz_client_landlord(app->client);
+            int i_am_ll = (my_seat >= 0 && my_seat == ll);
+            int i_won = (e->value == DDZ_SIDE_LANDLORD) ? i_am_ll : !i_am_ll;
+            swprintf(pg->status_banner, 128, L"本局结束: %s胜利！(%s)",
+                     (e->value == DDZ_SIDE_LANDLORD) ? L"地主" : L"农民",
+                     i_won ? L"你赢了" : L"本局惜败");
+        }
+        break;
+
+    case DDZ_EV_ERROR:
+        show_toast(pg, err_code_to_zh(e->value));
+        break;
+
+    case DDZ_EV_DISCONNECTED:
+        pg->disconnected = 1;
+        widget_timer_stop(&pg->timer);
+        wcsncpy(pg->status_banner, L"连接已断开，请返回主菜单", 127);
+        show_toast(pg, L"与服务器断开连接");
+        break;
+
+    default:
+        break;
+    }
+}
+
+void page_game_update(PageGame* pg, AppState* app)
+{
+    DdzEvent ev[16];
+    int n, i;
+
+    if (!pg || !app) return;
+
+    widget_timer_tick(&pg->timer);
+
+    if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
+        pg->toast_msg[0] = L'\0';
+    }
+
+    if (!app->client) return;
+
+    n = ddz_client_poll(app->client, ev, 16);
+    if (n < 0) {
+        if (!pg->disconnected) {
+            pg->disconnected = 1;
+            widget_timer_stop(&pg->timer);
+            wcsncpy(pg->status_banner, L"连接已失效，请返回主菜单", 127);
+        }
+        return;
+    }
+
+    for (i = 0; i < n; ++i) {
+        handle_ddz_event(pg, app, &ev[i]);
+    }
+}
+
+GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
+{
+    int phase;
+    int turn;
+    int my_seat;
+
+    if (!pg || !app || !msg) return GAME_ACT_NONE;
+
+    if (widget_button_handle(&pg->btn_leave, msg)) {
+        page_game_stop(pg, app);
+        return GAME_ACT_BACK_MENU;
+    }
+
+    if (widget_button_handle(&pg->btn_sort, msg)) {
+        widget_hand_toggle_sort(&pg->hand);
+        show_toast(pg, pg->hand.sort_mode ? L"已切换: 按牌型分组理牌" : L"已切换: 按点数降序理牌");
+        return GAME_ACT_NONE;
+    }
+
+    widget_hand_handle(&pg->hand, msg);
+
+    if (!app->client || pg->disconnected) return GAME_ACT_NONE;
+
+    phase = ddz_client_phase(app->client);
+    turn = ddz_client_turn(app->client);
+    my_seat = ddz_client_my_seat(app->client);
+
+    if (pg->round_over) {
+        if (widget_button_handle(&pg->btn_again, msg)) {
+            if (!pg->ready_sent) {
+                ddz_client_ready(app->client);
+                pg->ready_sent = 1;
+                wcsncpy(pg->status_banner, L"已准备，等待其他玩家...", 127);
+            }
+        } else if (widget_button_handle(&pg->btn_back_menu, msg)) {
+            page_game_stop(pg, app);
+            return GAME_ACT_BACK_MENU;
+        }
+        return GAME_ACT_NONE;
+    }
+
+    if (phase == DDZ_PHASE_WAITING) {
+        pg->btn_ready.enabled = !pg->ready_sent;
+        if (widget_button_handle(&pg->btn_ready, msg)) {
+            ddz_client_ready(app->client);
+            pg->ready_sent = 1;
+            wcsncpy(pg->status_banner, L"已准备，等待其余席位...", 127);
+        }
+        if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
+            if (widget_button_handle(&pg->btn_fill_bots, msg)) {
+                ddz_server_fill_bots(app->local_server);
+                if (!pg->ready_sent) {
+                    ddz_client_ready(app->client);
+                    pg->ready_sent = 1;
+                }
+                show_toast(pg, L"已使用机器人补位空余席位");
+            }
+        }
+        return GAME_ACT_NONE;
+    }
+
+    if (phase == DDZ_PHASE_BIDDING && my_seat >= 0 && turn == my_seat) {
+        pg->btn_bid1.enabled = (pg->top_bid < 1);
+        pg->btn_bid2.enabled = (pg->top_bid < 2);
+        pg->btn_bid3.enabled = (pg->top_bid < 3);
+
+        if (widget_button_handle(&pg->btn_bid0, msg)) ddz_client_bid(app->client, 0);
+        else if (widget_button_handle(&pg->btn_bid1, msg)) ddz_client_bid(app->client, 1);
+        else if (widget_button_handle(&pg->btn_bid2, msg)) ddz_client_bid(app->client, 2);
+        else if (widget_button_handle(&pg->btn_bid3, msg)) ddz_client_bid(app->client, 3);
+        return GAME_ACT_NONE;
+    }
+
+    if (phase == DDZ_PHASE_PLAYING && my_seat >= 0 && turn == my_seat) {
+        pg->btn_pass.enabled = !pg->turn_lead;
+
+        if (widget_button_handle(&pg->btn_play, msg)) {
+            int sel[DDZ_MAX_HAND];
+            int n = widget_hand_get_selected(&pg->hand, sel, DDZ_MAX_HAND);
+            int hand_buf[DDZ_MAX_HAND];
+            int hand_n;
+            int rc;
+
+            if (n <= 0) {
+                show_toast(pg, L"请先点击手牌选择要出的牌");
+                return GAME_ACT_NONE;
+            }
+            hand_n = ddz_client_hand(app->client, hand_buf, DDZ_MAX_HAND);
+            rc = ddz_validate_play(hand_buf, hand_n, sel, n,
+                                   pg->turn_lead ? NULL : &pg->last_combo);
+            if (rc != 0) {
+                show_toast(pg, err_code_to_zh(rc));
+                return GAME_ACT_NONE;
+            }
+            ddz_client_play(app->client, sel, n);
+        } else if (widget_button_handle(&pg->btn_pass, msg)) {
+            if (!pg->turn_lead) {
+                ddz_client_pass(app->client);
+            }
+        } else if (widget_button_handle(&pg->btn_hint, msg)) {
+            int hand_buf[DDZ_MAX_HAND];
+            int hand_n = ddz_client_hand(app->client, hand_buf, DDZ_MAX_HAND);
+            int hint[DDZ_MAX_HAND];
+            int hn = ddz_hint(hand_buf, hand_n,
+                              pg->turn_lead ? NULL : &pg->last_combo,
+                              hint, DDZ_MAX_HAND);
+            if (hn > 0) {
+                widget_hand_select_cards(&pg->hand, hint, hn);
+            } else {
+                show_toast(pg, L"没有能压过的牌，请点击 PASS");
+            }
+        }
+    }
+
+    return GAME_ACT_NONE;
+}
+
+static void draw_played_zone(const UiRect* r, int action, const int* cards, int ncards, int bid_score)
+{
+    if (!r) return;
+    if (action == 1 && ncards > 0) {
+        int cw = 52;
+        int ch = 74;
+        int step = 24;
+        int total_w;
+        int sx, sy, i;
+        DdzCombo c;
+        int is_bomb = 0;
+
+        if (ncards > 1) {
+            int max_span = r->w - cw;
+            if (step * (ncards - 1) > max_span && max_span > 0) {
+                step = max_span / (ncards - 1);
+                if (step < 14) step = 14;
+            }
+        }
+        if (ddz_identify_combo(cards, ncards, &c)) {
+            if (c.type == DDZ_COMBO_BOMB || c.type == DDZ_COMBO_ROCKET) {
+                is_bomb = 1;
+            }
+        }
+
+        total_w = cw + (ncards - 1) * step;
+        sx = r->x + (r->w - total_w) / 2;
+        sy = r->y + (r->h - ch) / 2;
+        for (i = 0; i < ncards; ++i) {
+            widget_card_draw(cards[i], sx + i * step, sy, cw, ch,
+                             is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL);
+        }
+    } else if (action == 2) {
+        UiRect pill = ui_rect_make(r->x + r->w / 2 - 52, r->y + r->h / 2 - 18, 104, 36);
+        ui_draw_panel_box(&pill, RGB(34, 46, 40), RGB(118, 146, 130), 16);
+        ui_draw_text_rect(&pill, L"PASS / 不要", UI_COL_TEXT_MUTED, 15, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else if (action == 3) {
+        wchar_t bbuf[32];
+        UiRect pill = ui_rect_make(r->x + r->w / 2 - 48, r->y + r->h / 2 - 18, 96, 36);
+        if (bid_score <= 0) swprintf(bbuf, 32, L"不叫");
+        else swprintf(bbuf, 32, L"叫 %d 分", bid_score);
+        ui_draw_panel_box(&pill, RGB(44, 62, 82), UI_COL_ACCENT, 16);
+        ui_draw_text_rect(&pill, bbuf, UI_COL_ACCENT_HOVER, 16, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+static void fill_avatar_for_seat(WidgetAvatar* av, const PageGame* pg, DdzClient* cli,
+                                 int seat, int phase, int turn, int landlord)
+{
+    av->occupied = (seat >= 0 && seat < DDZ_NUM_SEATS) ? pg->seat_occupied[seat] : 0;
+    av->role_known = (landlord >= 0);
+    av->is_landlord = (landlord >= 0 && landlord == seat);
+    av->is_turn = (!pg->round_over &&
+                   (phase == DDZ_PHASE_BIDDING || phase == DDZ_PHASE_PLAYING) &&
+                   turn == seat);
+    av->show_count = (phase == DDZ_PHASE_BIDDING || phase == DDZ_PHASE_PLAYING);
+    av->card_count = (cli && seat >= 0) ? ddz_client_count(cli, seat) : 0;
+    av->avatar_seed = (seat >= 0) ? (seat + 1) : 0;
+    if (av->occupied && seat >= 0 && pg->seat_names[seat][0] != L'\0') {
+        wcsncpy(av->name, pg->seat_names[seat], 63);
+        av->name[63] = L'\0';
+    } else if (av->is_self) {
+        wcsncpy(av->name, L"我", 63);
+        av->name[63] = L'\0';
+    } else {
+        wcsncpy(av->name, L"空位等待", 63);
+        av->name[63] = L'\0';
+    }
+}
+
+void page_game_draw(const PageGame* pg, const AppState* app)
+{
+    DdzClient* cli;
+    int phase = DDZ_PHASE_WAITING;
+    int turn = -1;
+    int landlord = -1;
+    int my_seat = 0;
+    int right_seat = 1;
+    int left_seat = 2;
+    int base = 0;
+    int mult = 1;
+
+    if (!pg || !app) return;
+    cli = app->client;
+
+    if (cli) {
+        int s = ddz_client_my_seat(cli);
+        if (s >= 0 && s < DDZ_NUM_SEATS) my_seat = s;
+        phase = ddz_client_phase(cli);
+        turn = ddz_client_turn(cli);
+        landlord = ddz_client_landlord(cli);
+        base = ddz_client_base(cli);
+        mult = ddz_client_mult(cli);
+    }
+    right_seat = (my_seat + 1) % DDZ_NUM_SEATS;
+    left_seat  = (my_seat + 2) % DDZ_NUM_SEATS;
+
+    game_scaffold_draw_table(&pg->gs);
+
+    /* Top-left leave button */
+    widget_button_draw(&pg->btn_leave);
+
+    /* Top-center 3 landlord cards (always shown once landlord is decided) */
+    {
+        UiRect lr = pg->gs.landlord_cards_rect;
+        int cw = 46;
+        int ch = 64;
+        int gap = 10;
+        int sx = lr.x + (lr.w - (cw * 3 + gap * 2)) / 2;
+        int cy = lr.y + 4;
+        UiRect lbl_r = ui_rect_make(lr.x, cy + ch + 2, lr.w, 18);
+        int i;
+
+        for (i = 0; i < 3; ++i) {
+            if (pg->has_landlord_cards) {
+                widget_card_draw(pg->landlord_cards[i], sx + i * (cw + gap), cy,
+                                 cw, ch, CARD_VIS_NORMAL);
+            } else {
+                widget_card_draw(-1, sx + i * (cw + gap), cy, cw, ch, CARD_VIS_BACK);
+            }
+        }
+        ui_draw_text_rect(&lbl_r, pg->has_landlord_cards ? L"地主底牌 (明牌)" : L"地主底牌",
+                          UI_COL_ACCENT, 13, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Top-right room info */
+    {
+        wchar_t ibuf[160];
+        wchar_t wip[64];
+        UiRect ir = pg->gs.room_info_rect;
+        ui_draw_panel_box(&ir, RGB(18, 44, 32), RGB(62, 108, 82), 10);
+        if (app->is_hosting_lan) {
+            ui_utf8_to_wide(pg->host_ip_display, wip, 64);
+            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n局域网房主: %s:%d",
+                     base, mult, wip[0] ? wip : L"127.0.0.1", app->server_port);
+        } else {
+            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n对局模式: %s",
+                     base, mult, app->local_server ? L"单人双AI" : L"局域网联机");
+        }
+        {
+            UiRect tr = ui_rect_make(ir.x + 12, ir.y + 8, ir.w - 24, ir.h - 16);
+            ui_draw_text_rect(&tr, ibuf, UI_COL_TEXT, 15, 0, DT_RIGHT | DT_VCENTER);
+        }
+    }
+
+    /* Center status banner */
+    {
+        UiRect br = pg->gs.center_banner_rect;
+        ui_draw_panel_box(&br, RGB(18, 44, 32), RGB(68, 118, 88), 14);
+        ui_draw_text_rect(&br, pg->status_banner, UI_COL_TEXT, 18, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Avatars */
+    {
+        WidgetAvatar av_l = pg->avatar_left;
+        WidgetAvatar av_r = pg->avatar_right;
+        WidgetAvatar av_s = pg->avatar_self;
+        fill_avatar_for_seat(&av_l, pg, cli, left_seat, phase, turn, landlord);
+        fill_avatar_for_seat(&av_r, pg, cli, right_seat, phase, turn, landlord);
+        fill_avatar_for_seat(&av_s, pg, cli, my_seat, phase, turn, landlord);
+        widget_avatar_draw(&av_l);
+        widget_avatar_draw(&av_r);
+        widget_avatar_draw(&av_s);
+    }
+
+    /* Played cards / pass / bid bubbles */
+    draw_played_zone(&pg->gs.left_played_rect, pg->seat_action[left_seat],
+                     pg->seat_played[left_seat], pg->seat_played_n[left_seat],
+                     pg->seat_bid_score[left_seat]);
+    draw_played_zone(&pg->gs.right_played_rect, pg->seat_action[right_seat],
+                     pg->seat_played[right_seat], pg->seat_played_n[right_seat],
+                     pg->seat_bid_score[right_seat]);
+    draw_played_zone(&pg->gs.self_played_rect, pg->seat_action[my_seat],
+                     pg->seat_played[my_seat], pg->seat_played_n[my_seat],
+                     pg->seat_bid_score[my_seat]);
+
+    /* Center timer & contextual action buttons */
+    widget_timer_draw(&pg->timer);
+
+    if (!pg->disconnected) {
+        if (pg->round_over) {
+            widget_button_draw(&pg->btn_again);
+            widget_button_draw(&pg->btn_back_menu);
+        } else if (phase == DDZ_PHASE_WAITING) {
+            widget_button_draw(&pg->btn_ready);
+            if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
+                widget_button_draw(&pg->btn_fill_bots);
+            }
+        } else if (phase == DDZ_PHASE_BIDDING && turn == my_seat) {
+            widget_button_draw(&pg->btn_bid0);
+            widget_button_draw(&pg->btn_bid1);
+            widget_button_draw(&pg->btn_bid2);
+            widget_button_draw(&pg->btn_bid3);
+        } else if (phase == DDZ_PHASE_PLAYING && turn == my_seat) {
+            widget_button_draw(&pg->btn_pass);
+            widget_button_draw(&pg->btn_hint);
+            widget_button_draw(&pg->btn_play);
+        }
+    }
+
+    /* Bottom sort button & player hand */
+    widget_button_draw(&pg->btn_sort);
+    widget_hand_draw(&pg->hand);
+
+    /* Temporary toast banner */
+    if (pg->toast_msg[0] != L'\0') {
+        int cx = pg->gs.win_w / 2;
+        UiRect tr = ui_rect_make(cx - 200, pg->gs.win_h - 395, 400, 38);
+        ui_draw_panel_box(&tr, RGB(46, 28, 32), UI_COL_ACCENT, 10);
+        ui_draw_text_rect(&tr, pg->toast_msg, RGB(255, 240, 210), 16, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}

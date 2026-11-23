@@ -1,0 +1,33 @@
+#ifndef DDZ_GUI_PAGE_SETTINGS_H
+#define DDZ_GUI_PAGE_SETTINGS_H
+
+#include "app_state.h"
+#include "scaffold_menu.h"
+#include "widgets/widget_slider.h"
+#include "widgets/widget_checkbox.h"
+#include "widgets/widget_dropdown.h"
+#include "widgets/widget_button.h"
+
+typedef enum {
+    SETTINGS_ACT_NONE    = 0,
+    SETTINGS_ACT_BACK    = 1,
+    SETTINGS_ACT_RESIZED = 2
+} SettingsAction;
+
+typedef struct {
+    MenuScaffold   sc;
+    WidgetSlider   sld_music;
+    WidgetSlider   sld_sfx;
+    WidgetCheckbox chk_mute;
+    WidgetDropdown dd_anim_quality;
+    WidgetDropdown dd_screen_mode;
+    WidgetDropdown dd_resolution;
+    WidgetButton   btn_back;
+} PageSettings;
+
+void           page_settings_init(PageSettings* ps, AppState* app);
+void           page_settings_layout(PageSettings* ps, int win_w, int win_h);
+SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMessage* msg);
+void           page_settings_draw(const PageSettings* ps, const AppState* app);
+
+#endif /* DDZ_GUI_PAGE_SETTINGS_H */

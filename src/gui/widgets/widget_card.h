@@ -1,0 +1,16 @@
+#ifndef DDZ_WIDGETS_CARD_H
+#define DDZ_WIDGETS_CARD_H
+
+#include "widget_types.h"
+#include "ddz_protocol.h"
+
+typedef enum {
+    CARD_VIS_NORMAL         = 0,
+    CARD_VIS_SELECTED_DIM   = 1,
+    CARD_VIS_BOMB_HIGHLIGHT = 2,
+    CARD_VIS_BACK           = 3
+} CardVisualState;
+
+void widget_card_draw(int card_id, int x, int y, int w, int h, int vis_state);
+
+#endif /* DDZ_WIDGETS_CARD_H */
