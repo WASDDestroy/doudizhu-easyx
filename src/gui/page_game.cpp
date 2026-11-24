@@ -473,6 +473,7 @@ void page_game_update(PageGame* pg, AppState* app)
     if (!pg || !app) return;
 
     widget_timer_tick(&pg->timer);
+    widget_hand_tick(&pg->hand);
 
     if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
         pg->toast_msg[0] = L'\0';

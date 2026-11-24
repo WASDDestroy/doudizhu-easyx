@@ -4,6 +4,26 @@
 
 #include <string.h>
 
+/* 选中的牌向上平移约牌长的三分之一, 模拟"被手推出牌堆"的动作 */
+#define HAND_LIFT_RATIO 3
+/* 抬牌动画时间常数(毫秒): 越小越跟手, 越大越柔和 */
+#define HAND_LIFT_TAU   45
+
+static int hand_lift_distance(int card_h)
+{
+    int d = card_h / HAND_LIFT_RATIO;
+    if (d < 8) d = 8;
+    if (d > card_h - 8) d = card_h - 8;
+    if (d < 0) d = 0;
+    return d;
+}
+
+static int hand_card_lift(const WidgetHand* h, int idx)
+{
+    if (!h || idx < 0 || idx >= DDZ_MAX_HAND) return 0;
+    return (int)(h->lift[idx] + 0.5f);
+}
+
 static void hand_compute_layout(const WidgetHand* h, int* out_x0, int* out_y,
                                 int* out_cw, int* out_ch, int* out_step)
 {
@@ -118,7 +138,12 @@ void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
     for (i = 0; i < count; ++i) {
         h->cards[i] = cards ? cards[i] : 0;
         h->selected[i] = 0;
+        h->lift[i] = 0.0f;
     }
+    for (; i < DDZ_MAX_HAND; ++i) {
+        h->lift[i] = 0.0f;
+    }
+    h->anim_tick = GetTickCount();
     hand_sort_internal(h);
     h->is_bomb_selected = 0;
     h->is_rocket_selected = 0;
@@ -126,10 +151,14 @@ void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
 
 void widget_hand_toggle_sort(WidgetHand* h)
 {
+    int i;
     if (!h) return;
     h->sort_mode = !h->sort_mode;
     widget_hand_clear_selection(h);
     hand_sort_internal(h);
+    /* 理牌后牌序变了, 旧的抬牌动画不能跟着下标走, 直接落回原位 */
+    for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
+    h->anim_tick = GetTickCount();
 }
 
 void widget_hand_clear_selection(WidgetHand* h)
@@ -180,7 +209,7 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
         hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
         /* Hit-test right-to-left so the topmost overlapping card receives the click */
         for (i = h->count - 1; i >= 0; --i) {
-            UiRect r = ui_rect_make(x0 + i * step, cy, cw, ch);
+            UiRect r = ui_rect_make(x0 + i * step, cy - hand_card_lift(h, i), cw, ch);
             if (ui_rect_contains(&r, msg->x, msg->y)) {
                 h->selected[i] = !h->selected[i];
                 hand_update_bomb_state(h);
@@ -189,6 +218,51 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
         }
     }
     return 0;
+}
+
+void widget_hand_tick(WidgetHand* h)
+{
+    DWORD now;
+    DWORD elapsed;
+    int lift_px;
+    int i;
+    float k;
+
+    if (!h) return;
+
+    now = GetTickCount();
+    if (h->anim_tick == 0) {
+        h->anim_tick = now;
+        return;
+    }
+    elapsed = now - h->anim_tick;
+    h->anim_tick = now;
+    if (elapsed == 0) return;
+    if (elapsed > 120) elapsed = 120; /* 窗口卡顿后不要"跳帧" */
+
+    if (h->count <= 0) {
+        for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
+        return;
+    }
+
+    {
+        int x0, cy, cw, ch, step;
+        hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
+        lift_px = hand_lift_distance(ch);
+    }
+
+    /* 与帧率无关的指数趋近: 选中快速抬起, 取消时平滑落回 */
+    k = (float)elapsed / (float)(elapsed + HAND_LIFT_TAU);
+    for (i = 0; i < h->count; ++i) {
+        float target = h->selected[i] ? (float)lift_px : 0.0f;
+        float diff = target - h->lift[i];
+
+        if (diff > -0.4f && diff < 0.4f) {
+            h->lift[i] = target;
+        } else {
+            h->lift[i] += diff * k;
+        }
+    }
 }
 
 void widget_hand_draw(const WidgetHand* h)
@@ -207,8 +281,13 @@ void widget_hand_draw(const WidgetHand* h)
     hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
 
     if (h->is_bomb_selected || h->is_rocket_selected) {
-        UiRect badge = ui_rect_make(h->area.x + h->area.w / 2 - 90, cy - 30, 180, 24);
+        int badge_h = 24;
+        int badge_y = cy - hand_lift_distance(ch) - badge_h - 4;
+        UiRect badge;
         const wchar_t* txt = h->is_rocket_selected ? L"★ 王炸牌型 ★" : L"★ 炸弹牌型 ★";
+
+        if (badge_y < 0) badge_y = 0;
+        badge = ui_rect_make(h->area.x + h->area.w / 2 - 90, badge_y, 180, badge_h);
         ui_draw_panel_box(&badge, RGB(156, 26, 54), RGB(255, 212, 0), 12);
         ui_draw_text_rect(&badge, txt, RGB(255, 245, 195), 15, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -223,6 +302,7 @@ void widget_hand_draw(const WidgetHand* h)
                 vis = CARD_VIS_SELECTED_DIM;
             }
         }
-        widget_card_draw(h->cards[i], x0 + i * step, cy, cw, ch, vis);
+        widget_card_draw(h->cards[i], x0 + i * step, cy - hand_card_lift(h, i),
+                         cw, ch, vis);
     }
 }

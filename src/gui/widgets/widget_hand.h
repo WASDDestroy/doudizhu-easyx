@@ -12,6 +12,8 @@ typedef struct {
     int    sort_mode; /* 0: 点数降序, 1: 牌型分组 */
     int    is_bomb_selected;
     int    is_rocket_selected;
+    float  lift[DDZ_MAX_HAND]; /* 当前上移像素(动画状态), 0 = 平放在手牌区 */
+    DWORD  anim_tick;          /* 上一帧动画时间戳(毫秒) */
 } WidgetHand;
 
 void widget_hand_init(WidgetHand* h, UiRect area);
@@ -22,6 +24,7 @@ void widget_hand_clear_selection(WidgetHand* h);
 void widget_hand_select_cards(WidgetHand* h, const int* cards, int count);
 int  widget_hand_get_selected(const WidgetHand* h, int* out, int cap);
 int  widget_hand_handle(WidgetHand* h, const ExMessage* msg);
+void widget_hand_tick(WidgetHand* h); /* 每帧推进选中/取消的抬牌动画 */
 void widget_hand_draw(const WidgetHand* h);
 
 #endif /* DDZ_WIDGETS_HAND_H */
