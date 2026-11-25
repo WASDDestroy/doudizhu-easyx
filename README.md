@@ -88,7 +88,7 @@ READY
 | EasyX 图形客户端 | `src/gui/` | 主菜单、局域网房间、牌桌、叫分/选牌/出牌/提示、结算与再来一局 |
 | 客户端音乐/音效 | `src/gui/sound.cpp`、`src/gui/sounds/` | 循环 BGM + 卡通音效，WAV 以资源形式内嵌进 exe，可分别调音量或整体静音 |
 | 本机 AI bot | `src/bot/simple_bot.cpp` | 走与真人**完全相同**的校验入口，不是第二套逻辑 |
-| 核心牌型 | `src/rules/combo.cpp` | 单张/对子/三张/三带一/三带二/顺子/连对/炸弹/王炸 |
+| 核心牌型 | `src/rules/combo.cpp` | 单张/对子/三张/三带一/三带二/顺子/连对/飞机（纯、带单、带对）/炸弹/王炸 |
 | 出牌合法性 | `src/rules/combo.cpp` | 牌型 + 压制关系，固定 7 步校验顺序 |
 | 胜负判定 | `src/server/game.cpp` | 阵营制：地主出完地主胜，**任一农民**出完农民胜 |
 | 叫地主 | `src/server/game.cpp` | 标准 1/2/3 分制；后叫者必须叫更高分（这就是"抢"） |

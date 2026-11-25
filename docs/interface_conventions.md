@@ -49,7 +49,7 @@ extern "C" {
 /* 牌型 */
 typedef struct {
     int type;       /* DDZ_COMBO_xxx，见 ddz_protocol.h */
-    int main;       /* 比较键：主牌点数（顺子为最小点数），王炸为 0 */
+    int main;       /* 比较键：主牌点数（顺子/连对/飞机取最小点数），王炸为 0 */
     int len;        /* 张数 */
 } DdzCombo;
 
@@ -387,7 +387,7 @@ g++.exe -std=c++17 -O2 -DUNICODE -D_UNICODE -Iinclude -Isrc -Isrc\net -Isrc\serv
 
 | 测试 | 覆盖 |
 |---|---|
-| `build\test_combo.exe`（61 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
+| `build\test_combo.exe`（89 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
 | `build\test_game.exe`（840 条） | 状态机：错误码顺序、**失败动作无副作用**、连续两家 PASS 后重新首出、流局重发、200 局全自动对局 |
 | `tests/c_compat.c` | 用 `gcc -std=c99` 编译五个对外头文件，证明其中没有 C++/STL 成分 |
 

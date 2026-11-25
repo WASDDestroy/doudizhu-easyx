@@ -132,26 +132,6 @@ int ddz_identify_combo(const int* cards, int n, DdzCombo* out)
         return 0;
     }
 
-    /* 连对：至少 3 对、点数连续、不含 2 与王（即最大点数 <= A） */
-    if (n >= 6 && (n % 2) == 0 && distinct == n / 2) {
-        int pairs = n / 2;
-        int start = -1, prev = -1, ok = 1;
-
-        for (r = 0; r < 15; ++r) {
-            if (cnt[r] == 0) continue;
-            if (cnt[r] != 2) { ok = 0; break; }
-            if (start < 0) start = r;
-            if (prev >= 0 && r != prev + 1) { ok = 0; break; }
-            prev = r;
-        }
-        if (ok && start >= 0 && prev <= 11 && prev - start + 1 == pairs) {
-            out->type = DDZ_COMBO_STRAIGHT_PAIR;
-            out->main = start;
-            out->len  = n;
-            return 1;
-        }
-    }
-
     /* 顺子：5..12 张、点数连续、不含 2 与王（即最大点数 <= A） */
     if (n >= 5 && n <= 12 && distinct == n) {
         int ok = 1;
@@ -166,6 +146,93 @@ int ddz_identify_combo(const int* cards, int n, DdzCombo* out)
             out->main = ranks[0];
             out->len  = n;
             return 1;
+        }
+    }
+
+    /* 连对（双顺）：3 对起、点数连续、不含 2 与王 */
+    if (n >= 6 && (n % 2) == 0) {
+        int pairs = n / 2;
+        int start;
+        if (pairs >= 3) {
+            for (start = 0; start + pairs - 1 <= 11; ++start) {
+                int ok = 1;
+                for (i = 0; i < pairs; ++i) {
+                    if (cnt[start + i] != 2) { ok = 0; break; }
+                }
+                if (ok) {
+                    out->type = DDZ_COMBO_PAIR_STRAIGHT;
+                    out->main = start;
+                    out->len  = n;
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /* 飞机（纯三顺）：2 组起、点数连续、不含 2 与王 */
+    if (n >= 6 && (n % 3) == 0) {
+        int k = n / 3;
+        int start;
+        if (k >= 2 && k <= 6) {
+            for (start = 0; start + k - 1 <= 11; ++start) {
+                int ok = 1;
+                for (i = 0; i < k; ++i) {
+                    if (cnt[start + i] != 3) { ok = 0; break; }
+                }
+                if (ok) {
+                    out->type = DDZ_COMBO_AIRPLANE;
+                    out->main = start;
+                    out->len  = n;
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /* 飞机带对：k 组连续三张 + k 个不同点数的对子（翅膀不能是 4 张同点） */
+    if (n >= 10 && (n % 5) == 0) {
+        int k = n / 5;
+        int start;
+        if (k >= 2 && k <= 4) {
+            for (start = 0; start + k - 1 <= 11; ++start) {
+                int ok = 1, wings = 0;
+                for (i = 0; i < k; ++i) {
+                    if (cnt[start + i] != 3) { ok = 0; break; }
+                }
+                if (!ok) continue;
+                for (r = 0; r < 15; ++r) {
+                    if (r >= start && r < start + k) continue;   /* 机身躯干 */
+                    if (cnt[r] == 0) continue;
+                    if (cnt[r] != 2) { ok = 0; break; }
+                    ++wings;
+                }
+                if (ok && wings == k) {
+                    out->type = DDZ_COMBO_AIRPLANE_TWO;
+                    out->main = start;
+                    out->len  = n;
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /* 飞机带单：k 组连续三张 + k 张任意单牌（可含 2/王，允许对子拆成两张单牌） */
+    if (n >= 8 && (n % 4) == 0) {
+        int k = n / 4;
+        int start;
+        if (k >= 2 && k <= 5) {
+            for (start = 0; start + k - 1 <= 11; ++start) {
+                int ok = 1;
+                for (i = 0; i < k; ++i) {
+                    if (cnt[start + i] != 3) { ok = 0; break; }
+                }
+                if (ok) {
+                    out->type = DDZ_COMBO_AIRPLANE_ONE;
+                    out->main = start;
+                    out->len  = n;
+                    return 1;
+                }
+            }
         }
     }
 
@@ -263,6 +330,16 @@ static int take_rank_n(int byrank[15][4], int r, int k, int* out, int cap, int* 
     return k;
 }
 
+/* 构造出来的候选必须真的能被识别、且能压过 last。
+   hint 的搜索是"贪心"的，遇到歧义牌型（例如翅膀恰好接成更长的飞机）时
+   这一步会把不合法的候选挡掉，而不是把错误答案交给 UI。 */
+static int hint_candidate_ok(const int* cards, int n, const DdzCombo* last)
+{
+    DdzCombo c;
+    if (!ddz_identify_combo(cards, n, &c)) return 0;
+    return ddz_can_beat(&c, last);
+}
+
 int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
              int* out, int cap)
 {
@@ -343,10 +420,11 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
         break;
     }
 
-    case DDZ_COMBO_STRAIGHT_PAIR: {
+    case DDZ_COMBO_PAIR_STRAIGHT: {
         int pairs = last->len / 2;
         int start;
-        if (pairs < 3) break;
+        if ((last->len % 2) != 0 || pairs < 3) break;
+        if (cap < pairs * 2) break;
         for (start = last->main + 1; start + pairs - 1 <= 11; ++start) {
             int ok = 1, m = 0;
             for (i = 0; i < pairs; ++i) {
@@ -354,11 +432,84 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
             }
             if (!ok) continue;
             for (i = 0; i < pairs; ++i) {
-                if (m + 2 > cap) { ok = 0; break; }
-                out[m++] = byrank[start + i][0];
-                out[m++] = byrank[start + i][1];
+                take_rank_n(byrank, start + i, 2, out, cap, &m);
             }
-            if (ok) return m;
+            if (hint_candidate_ok(out, m, last)) return m;
+        }
+        break;
+    }
+
+    case DDZ_COMBO_AIRPLANE: {
+        int k = last->len / 3;
+        int start;
+        if ((last->len % 3) != 0 || k < 2) break;
+        if (cap < k * 3) break;
+        for (start = last->main + 1; start + k - 1 <= 11; ++start) {
+            int ok = 1, m = 0;
+            for (i = 0; i < k; ++i) {
+                if (cnt[start + i] < 3) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            for (i = 0; i < k; ++i) {
+                take_rank_n(byrank, start + i, 3, out, cap, &m);
+            }
+            if (hint_candidate_ok(out, m, last)) return m;
+        }
+        break;
+    }
+
+    case DDZ_COMBO_AIRPLANE_ONE: {
+        int k = last->len / 4;
+        int start;
+        if ((last->len % 4) != 0 || k < 2) break;
+        if (cap < k * 4) break;
+        for (start = last->main + 1; start + k - 1 <= 11; ++start) {
+            int ok = 1, m = 0, need = k, q;
+            for (i = 0; i < k; ++i) {
+                if (cnt[start + i] < 3) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            for (i = 0; i < k; ++i) {
+                take_rank_n(byrank, start + i, 3, out, cap, &m);
+            }
+            /* 翅膀取"机身之外"最小的牌；对子可以拆成两张单牌 */
+            for (q = 0; q < 15 && need > 0; ++q) {
+                int take;
+                if (q >= start && q < start + k) continue;
+                if (cnt[q] <= 0) continue;
+                take = (cnt[q] < need) ? cnt[q] : need;
+                for (i = 0; i < take; ++i) out[m++] = byrank[q][i];
+                need -= take;
+            }
+            if (need > 0) continue;
+            if (hint_candidate_ok(out, m, last)) return m;
+        }
+        break;
+    }
+
+    case DDZ_COMBO_AIRPLANE_TWO: {
+        int k = last->len / 5;
+        int start;
+        if ((last->len % 5) != 0 || k < 2) break;
+        if (cap < k * 5) break;
+        for (start = last->main + 1; start + k - 1 <= 11; ++start) {
+            int ok = 1, m = 0, chosen = 0, q;
+            for (i = 0; i < k; ++i) {
+                if (cnt[start + i] < 3) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            for (i = 0; i < k; ++i) {
+                take_rank_n(byrank, start + i, 3, out, cap, &m);
+            }
+            /* 翅膀取机身之外最小的 k 个对子 */
+            for (q = 0; q < 15 && chosen < k; ++q) {
+                if (q >= start && q < start + k) continue;
+                if (cnt[q] < 2) continue;
+                take_rank_n(byrank, q, 2, out, cap, &m);
+                ++chosen;
+            }
+            if (chosen < k) continue;
+            if (hint_candidate_ok(out, m, last)) return m;
         }
         break;
     }
@@ -374,16 +525,14 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
         break;   /* 王炸压不了 */
     }
 
-    if (last->type == DDZ_COMBO_ROCKET) return 0;
-
-    /* 兜底：炸弹 */
-    if (last->type != DDZ_COMBO_BOMB) {
+    /* 兜底：炸弹（王炸本身压不了王炸） */
+    if (last->type != DDZ_COMBO_BOMB && last->type != DDZ_COMBO_ROCKET) {
         for (r = 0; r < 15; ++r) {
             if (cnt[r] == 4) return take_rank(byrank, r, 4, out, cap);
         }
     }
     /* 兜底：王炸 */
-    if (cnt[13] >= 1 && cnt[14] >= 1) {
+    if (last->type != DDZ_COMBO_ROCKET && cnt[13] >= 1 && cnt[14] >= 1) {
         if (cap < 2) return 0;
         out[0] = byrank[13][0];
         out[1] = byrank[14][0];

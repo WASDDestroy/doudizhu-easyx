@@ -53,7 +53,12 @@ typedef enum {
     DDZ_COMBO_STRAIGHT   = 6,
     DDZ_COMBO_BOMB       = 7,
     DDZ_COMBO_ROCKET     = 8,
-    DDZ_COMBO_STRAIGHT_PAIR = 9
+
+    /* v1.1 新增牌型。数值只能往后追加，不能改已有值（协议/回放兼容）。 */
+    DDZ_COMBO_PAIR_STRAIGHT   = 9,   /* 连对：连续对子，如 334455 */
+    DDZ_COMBO_AIRPLANE        = 10,  /* 飞机：连续三张，如 333444 */
+    DDZ_COMBO_AIRPLANE_ONE    = 11,  /* 飞机带单：333444 + 2 张单牌 */
+    DDZ_COMBO_AIRPLANE_TWO    = 12   /* 飞机带对：333444 + 2 对 */
 } DdzComboType;
 
 /* -------------------------------------------------------------- 阶段 */
