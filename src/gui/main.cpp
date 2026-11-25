@@ -3,6 +3,7 @@
 #include "page_settings.h"
 #include "page_credits.h"
 #include "page_game.h"
+#include "sound.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +65,12 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
         } else if (act == SETTINGS_ACT_RESIZED) {
             relayout_all_pages(ctx);
         }
+        /* 音量/静音改变时把设置推给音频通道 */
+        if (msg->message == WM_LBUTTONUP || act != SETTINGS_ACT_NONE) {
+            sound_apply_settings(ctx->app.settings.music_volume,
+                                 ctx->app.settings.sfx_volume,
+                                 ctx->app.settings.muted);
+        }
         break;
     }
 
@@ -113,6 +120,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     SetWindowTextW(GetHWnd(), L"斗地主 EasyX 客户端 (dev-backup)");
     BeginBatchDraw();
 
+    sound_init();
+    sound_apply_settings(ctx.app.settings.music_volume,
+                         ctx.app.settings.sfx_volume,
+                         ctx.app.settings.muted);
+
     page_menu_init(&ctx.menu, &ctx.app);
     page_settings_init(&ctx.settings, &ctx.app);
     page_credits_init(&ctx.credits, ctx.app.win_w, ctx.app.win_h);
@@ -142,10 +154,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         }
 
         FlushBatchDraw();
+        sound_update();
         Sleep(10);
     }
 
     page_game_stop(&ctx.game, &ctx.app);
+    sound_shutdown();
     EndBatchDraw();
     closegraph();
     return 0;

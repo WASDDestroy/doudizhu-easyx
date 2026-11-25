@@ -132,6 +132,26 @@ int ddz_identify_combo(const int* cards, int n, DdzCombo* out)
         return 0;
     }
 
+    /* 连对：至少 3 对、点数连续、不含 2 与王（即最大点数 <= A） */
+    if (n >= 6 && (n % 2) == 0 && distinct == n / 2) {
+        int pairs = n / 2;
+        int start = -1, prev = -1, ok = 1;
+
+        for (r = 0; r < 15; ++r) {
+            if (cnt[r] == 0) continue;
+            if (cnt[r] != 2) { ok = 0; break; }
+            if (start < 0) start = r;
+            if (prev >= 0 && r != prev + 1) { ok = 0; break; }
+            prev = r;
+        }
+        if (ok && start >= 0 && prev <= 11 && prev - start + 1 == pairs) {
+            out->type = DDZ_COMBO_STRAIGHT_PAIR;
+            out->main = start;
+            out->len  = n;
+            return 1;
+        }
+    }
+
     /* 顺子：5..12 张、点数连续、不含 2 与王（即最大点数 <= A） */
     if (n >= 5 && n <= 12 && distinct == n) {
         int ok = 1;
@@ -323,6 +343,26 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
         break;
     }
 
+    case DDZ_COMBO_STRAIGHT_PAIR: {
+        int pairs = last->len / 2;
+        int start;
+        if (pairs < 3) break;
+        for (start = last->main + 1; start + pairs - 1 <= 11; ++start) {
+            int ok = 1, m = 0;
+            for (i = 0; i < pairs; ++i) {
+                if (cnt[start + i] < 2) { ok = 0; break; }
+            }
+            if (!ok) continue;
+            for (i = 0; i < pairs; ++i) {
+                if (m + 2 > cap) { ok = 0; break; }
+                out[m++] = byrank[start + i][0];
+                out[m++] = byrank[start + i][1];
+            }
+            if (ok) return m;
+        }
+        break;
+    }
+
     case DDZ_COMBO_BOMB: {
         for (r = last->main + 1; r < 15; ++r) {
             if (cnt[r] == 4) return take_rank(byrank, r, 4, out, cap);
@@ -333,6 +373,8 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
     default:
         break;   /* 王炸压不了 */
     }
+
+    if (last->type == DDZ_COMBO_ROCKET) return 0;
 
     /* 兜底：炸弹 */
     if (last->type != DDZ_COMBO_BOMB) {

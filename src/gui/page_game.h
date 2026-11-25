@@ -24,6 +24,7 @@ typedef struct {
 
     WidgetButton btn_leave;
     WidgetButton btn_sort;
+    WidgetButton btn_sound;
 
     /* Waiting / Over buttons */
     WidgetButton btn_ready;

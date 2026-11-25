@@ -20,18 +20,19 @@ pushd "%~dp0"
 
 set "CXX=g++.exe"
 set "CC=gcc.exe"
+set "WINDRES=windres.exe"
 set "INC=-Iinclude -Isrc -Isrc\net -Isrc\server"
 set "GUI_INC=-Isrc\gui -Isrc\gui\widgets"
 set "BASE=-std=c++17 -O2 -Wall -Wextra -static-libgcc -static-libstdc++"
 set "NET=-lws2_32"
-set "GUI=-leasyxw -lgdi32 -lole32"
+set "GUI=-leasyxw -lgdi32 -lole32 -lwinmm"
 
 rem ------------------------------------------------------------ source lists
 rem  Add new .cpp files here. An explicit list is easier to audit than a glob:
 rem  a missing file is obvious instead of silently not being compiled.
 set "SRV_SRC=src\server\main.cpp src\server\room.cpp src\server\game.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp src\bot\simple_bot.cpp"
 set "CON_SRC=demo\console_client\main.c"
-set "GUI_SRC=src\gui\main.cpp src\gui\ui_common.cpp src\gui\scaffold_menu.cpp src\gui\scaffold_game.cpp src\gui\page_menu.cpp src\gui\page_settings.cpp src\gui\page_credits.cpp src\gui\page_game.cpp src\gui\widgets\widget_button.cpp src\gui\widgets\widget_slider.cpp src\gui\widgets\widget_checkbox.cpp src\gui\widgets\widget_textview.cpp src\gui\widgets\widget_dropdown.cpp src\gui\widgets\widget_card.cpp src\gui\widgets\widget_hand.cpp src\gui\widgets\widget_avatar.cpp src\gui\widgets\widget_timer.cpp"
+set "GUI_SRC=src\gui\main.cpp src\gui\ui_common.cpp src\gui\sound.cpp src\gui\scaffold_menu.cpp src\gui\scaffold_game.cpp src\gui\page_menu.cpp src\gui\page_settings.cpp src\gui\page_credits.cpp src\gui\page_game.cpp src\gui\widgets\widget_button.cpp src\gui\widgets\widget_slider.cpp src\gui\widgets\widget_checkbox.cpp src\gui\widgets\widget_textview.cpp src\gui\widgets\widget_dropdown.cpp src\gui\widgets\widget_card.cpp src\gui\widgets\widget_hand.cpp src\gui\widgets\widget_avatar.cpp src\gui\widgets\widget_timer.cpp"
 set "GUI_EXTRA=src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp"
 set "SHARED_SRC=src\client\client.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp"
 set "TEST_SRC=tests\test_combo.cpp"
@@ -117,7 +118,19 @@ if not exist "src\gui\main.cpp" (
 )
 if not exist build mkdir build
 echo [build] ddz_client.exe  (EasyX GUI)
-"%CXX%" %BASE% -DUNICODE -D_UNICODE %INC% %GUI_INC% -mwindows -o build\ddz_client.exe %GUI_SRC% %SHARED_SRC% %GUI_EXTRA% %GUI% %NET%
+set "GUI_RES="
+if exist src\gui\resource.rc (
+    echo [build] gui_res.o  - WAV sound resources
+    pushd src\gui
+    "%WINDRES%" -o "..\..\build\gui_res.o" resource.rc
+    if errorlevel 1 (
+        popd
+        exit /b 1
+    )
+    popd
+    set "GUI_RES=build\gui_res.o"
+)
+"%CXX%" %BASE% -DUNICODE -D_UNICODE %INC% %GUI_INC% -mwindows -o build\ddz_client.exe %GUI_SRC% %GUI_RES% %SHARED_SRC% %GUI_EXTRA% %GUI% %NET%
 exit /b %errorlevel%
 
 :clean

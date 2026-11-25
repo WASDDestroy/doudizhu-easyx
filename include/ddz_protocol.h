@@ -52,7 +52,8 @@ typedef enum {
     DDZ_COMBO_TRIPLE_TWO = 5,
     DDZ_COMBO_STRAIGHT   = 6,
     DDZ_COMBO_BOMB       = 7,
-    DDZ_COMBO_ROCKET     = 8
+    DDZ_COMBO_ROCKET     = 8,
+    DDZ_COMBO_STRAIGHT_PAIR = 9
 } DdzComboType;
 
 /* -------------------------------------------------------------- 阶段 */

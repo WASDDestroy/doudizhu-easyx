@@ -80,6 +80,17 @@ static void test_identify(void)
       expect_type(c, 12, DDZ_COMBO_STRAIGHT, 0, "longest straight"); }
     /* 三带二带一对王是不存在的（王炸是两张不同的王） */
     { int c[] = {0, 13, 26, 52, 53};        expect_type(c, 5, -1, 0, "triple + rocket"); }
+
+    /* 连对：至少 3 对、连续、不含 2/王 */
+    { int c[] = {0,13,1,14,2,15};           expect_type(c, 6, DDZ_COMBO_STRAIGHT_PAIR, 0, "连对 334455"); }
+    { int c[] = {0,13,1,14};                expect_type(c, 4, -1, 0, "连对 only 2 pairs"); }
+    { int c[] = {0,13,1,14,2,15,3,16};      expect_type(c, 8, DDZ_COMBO_STRAIGHT_PAIR, 0, "连对 33445566"); }
+    { int c[] = {9,22,10,23,11,24};         expect_type(c, 6, DDZ_COMBO_STRAIGHT_PAIR, 9, "连对 QQKKAA"); }
+    { int c[] = {11,24,12,25,0,13};         expect_type(c, 6, -1, 0, "连对 cannot contain 2"); }
+    { int c[] = {0,13,1,14,3,16};           expect_type(c, 6, -1, 0, "连对 with a gap"); }
+    { int c[] = {0,13,1,14,2,15,3,16,4,17}; expect_type(c, 10, DDZ_COMBO_STRAIGHT_PAIR, 0, "连对 5 pairs"); }
+    { int c[] = {10,23,11,24,12,25};
+      expect_type(c, 6, -1, 0, "连对 with pair of 2s"); }
 }
 
 static void test_beat(void)
@@ -96,6 +107,9 @@ static void test_beat(void)
     DdzCombo rocket = {DDZ_COMBO_ROCKET, 0, 2};
     DdzCombo st5 = {DDZ_COMBO_STRAIGHT, 0, 5};
     DdzCombo st6 = {DDZ_COMBO_STRAIGHT, 0, 6};
+    DdzCombo sp3 = {DDZ_COMBO_STRAIGHT_PAIR, 0, 6};
+    DdzCombo sp4 = {DDZ_COMBO_STRAIGHT_PAIR, 1, 6};
+    DdzCombo spLong = {DDZ_COMBO_STRAIGHT_PAIR, 0, 8};
 
     ok(ddz_can_beat(&single6, &single5) == 1, "6 beats 5");
     ok(ddz_can_beat(&single5, &single6) == 0, "5 cannot beat 6");
@@ -109,6 +123,13 @@ static void test_beat(void)
     ok(ddz_can_beat(&single5, &bomb3) == 0, "single cannot beat bomb");
     ok(ddz_can_beat(&st6, &st5) == 0, "6-card straight cannot beat 5-card straight");
     ok(ddz_can_beat(&single5, NULL) == 1, "lead: anything legal is fine");
+    ok(ddz_can_beat(&sp4, &sp3) == 1, "higher 连对 beats lower 连对");
+    ok(ddz_can_beat(&sp3, &sp4) == 0, "lower 连对 cannot beat higher");
+    ok(ddz_can_beat(&spLong, &sp3) == 0, "longer 连对 cannot beat shorter");
+    ok(ddz_can_beat(&bomb3, &sp3) == 1, "bomb beats 连对");
+    ok(ddz_can_beat(&sp3, &bomb3) == 0, "连对 cannot beat bomb");
+    ok(ddz_can_beat(&rocket, &sp3) == 1, "rocket beats 连对");
+    ok(ddz_can_beat(&sp3, &st5) == 0, "连对 cannot beat straight");
 }
 
 static void test_validate(void)
@@ -152,6 +173,33 @@ static void test_hint(void)
 
     /* 首出返回一张 */
     ok(ddz_hint(hand, 8, NULL, out, 8) == 1, "lead hint returns one card");
+
+    /* 连对提示：手里 44 55 66，应压 334455 */
+    {
+        int pairHand[] = {1, 14, 2, 15, 3, 16, 7, 20};
+        DdzCombo lastPairs = {DDZ_COMBO_STRAIGHT_PAIR, 0, 6};
+        int n = ddz_hint(pairHand, 8, &lastPairs, out, 8);
+        DdzCombo c;
+        ok(n == 6, "hint finds same-length 连对");
+        ok(n == 6 && ddz_identify_combo(out, n, &c) == 1 &&
+           c.type == DDZ_COMBO_STRAIGHT_PAIR && c.main == 1,
+           "hint 连对 is higher");
+        ok(n > 0 && ddz_can_beat(&c, &lastPairs) == 1, "hint 连对 beats last");
+    }
+
+    /* 同样大的连对压不过，且手里没有炸弹/王炸 → 0 */
+    {
+        int same[] = {0, 13, 1, 14, 2, 15};
+        DdzCombo lastPairs = {DDZ_COMBO_STRAIGHT_PAIR, 0, 6};
+        ok(ddz_hint(same, 6, &lastPairs, out, 8) == 0, "same 连对 cannot be beaten");
+    }
+
+    /* 王炸不可被任何牌压：即使手里有炸弹+王炸也应返回 0 */
+    {
+        int nukeHand[] = {0, 13, 26, 39, 52, 53};
+        DdzCombo rocket = {DDZ_COMBO_ROCKET, 0, 2};
+        ok(ddz_hint(nukeHand, 6, &rocket, out, 8) == 0, "rocket cannot be beaten by hint");
+    }
 }
 
 int main(void)

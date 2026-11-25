@@ -372,10 +372,13 @@ g++.exe -std=c++17 -O2 -Iinclude -Isrc -Isrc\net -Isrc\server -mconsole ^
 gcc.exe -std=c99 -Iinclude -Isrc -Isrc\net -c demo\console_client\main.c -o build\console_main.o
 g++.exe ... -o build\ddz_console.exe build\console_main.o src\client\client.cpp ...
 
-:: GUI 客户端：窗口子系统 + EasyX
-g++.exe -std=c++17 -O2 -Iinclude -mwindows -o build\ddz_client.exe ^
-        demo\gui_client\main.cpp src\client\client.cpp src\net\tcp.cpp ^
-        src\rules\combo.cpp src\rules\deck.cpp -leasyx -lgdi32 -lole32 -lws2_32
+:: GUI 客户端：窗口子系统 + EasyX(UNICODE) + winmm（内嵌 WAV 音效与循环 BGM）
+::   resource.rc 先由 windres 编成 build\gui_res.o，再随目标文件一起链接
+g++.exe -std=c++17 -O2 -DUNICODE -D_UNICODE -Iinclude -Isrc -Isrc\net -Isrc\server ^
+        -Isrc\gui -Isrc\gui\widgets -mwindows -o build\ddz_client.exe ^
+        src\gui\main.cpp src\gui\sound.cpp build\gui_res.o src\client\client.cpp ^
+        src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp ^
+        -leasyxw -lgdi32 -lole32 -lwinmm -lws2_32
 ```
 
 源文件清单是 `build.bat` 里的**显式列表**（不是 glob）：漏了文件会立刻链接报错，比"悄悄没参与编译"好排查。
@@ -384,7 +387,7 @@ g++.exe -std=c++17 -O2 -Iinclude -mwindows -o build\ddz_client.exe ^
 
 | 测试 | 覆盖 |
 |---|---|
-| `build\test_combo.exe`（41 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
+| `build\test_combo.exe`（61 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
 | `build\test_game.exe`（840 条） | 状态机：错误码顺序、**失败动作无副作用**、连续两家 PASS 后重新首出、流局重发、200 局全自动对局 |
 | `tests/c_compat.c` | 用 `gcc -std=c99` 编译五个对外头文件，证明其中没有 C++/STL 成分 |
 

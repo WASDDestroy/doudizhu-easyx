@@ -1,6 +1,7 @@
 #include "page_game.h"
 #include "widgets/widget_card.h"
 #include "tcp.h"
+#include "sound.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,23 @@ static void show_toast(PageGame* pg, const wchar_t* msg)
     wcsncpy(pg->toast_msg, msg, 127);
     pg->toast_msg[127] = L'\0';
     pg->toast_expire_tick = GetTickCount() + 2600;
+}
+
+static void sync_sound_button(PageGame* pg, const AppState* app)
+{
+    if (!pg || !app) return;
+    widget_button_set_label(&pg->btn_sound,
+                            app->settings.muted ? L"音效: 关" : L"音效: 开");
+}
+
+static void toggle_mute(PageGame* pg, AppState* app)
+{
+    if (!pg || !app) return;
+    app->settings.muted = app->settings.muted ? 0 : 1;
+    sound_apply_settings(app->settings.music_volume, app->settings.sfx_volume,
+                         app->settings.muted);
+    sync_sound_button(pg, app);
+    show_toast(pg, app->settings.muted ? L"已静音：音效与背景音乐" : L"已开启音效与背景音乐");
 }
 
 static void reset_table_state(PageGame* pg)
@@ -135,6 +153,7 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
 
     widget_button_init(&pg->btn_leave, pg->gs.btn_leave_rect, L"返回菜单", 0);
     widget_button_init(&pg->btn_sort, pg->gs.sort_btn_rect, L"一键理牌", 0);
+    widget_button_init(&pg->btn_sound, pg->gs.sound_btn_rect, L"音效: 开", 0);
     layout_center_buttons(pg);
     reset_table_state(pg);
 }
@@ -150,6 +169,7 @@ void page_game_layout(PageGame* pg, int win_w, int win_h)
     pg->timer.rect = pg->gs.timer_rect;
     pg->btn_leave.rect = pg->gs.btn_leave_rect;
     pg->btn_sort.rect = pg->gs.sort_btn_rect;
+    pg->btn_sound.rect = pg->gs.sound_btn_rect;
     layout_center_buttons(pg);
 }
 
@@ -287,6 +307,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     int i;
     switch (e->type) {
     case DDZ_EV_CONNECTED:
+        sound_play(SND_TURN);
         refresh_seat_names(pg, app->client);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_occupied[e->seat] = 1;
@@ -329,6 +350,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_bid_score[i] = 0;
         }
         refresh_seat_names(pg, app->client);
+        sound_play(SND_DEAL);
         wcsncpy(pg->status_banner, L"牌局开始，进入叫地主阶段", 127);
         break;
 
@@ -343,6 +365,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         }
         widget_timer_start(&pg->timer, 20);
         if (e->seat == ddz_client_my_seat(app->client)) {
+            sound_play(SND_TURN);
             wcsncpy(pg->status_banner, L"轮到你叫地主", 127);
         } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             swprintf(pg->status_banner, 128, L"等待 %s 叫分...",
@@ -355,9 +378,11 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[e->seat] = 3;
             pg->seat_bid_score[e->seat] = e->value;
         }
+        sound_play(SND_BID);
         break;
 
     case DDZ_EV_LANDLORD:
+        sound_play(SND_LANDLORD);
         pg->has_landlord_cards = 1;
         for (i = 0; i < 3; ++i) {
             pg->landlord_cards[i] = e->cards[i];
@@ -381,6 +406,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_played_n[i] = 0;
             pg->seat_bid_score[i] = 0;
         }
+        sound_play(SND_DEAL);
         show_toast(pg, L"三家都不叫地主，重新发牌！");
         break;
 
@@ -400,6 +426,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         }
         widget_timer_start(&pg->timer, 30);
         if (e->seat == ddz_client_my_seat(app->client)) {
+            sound_play(SND_TURN);
             wcsncpy(pg->status_banner,
                     e->lead ? L"轮到你首出，请选择要出的牌" : L"轮到你出牌，请选择压牌或 PASS",
                     127);
@@ -420,6 +447,9 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat == ddz_client_my_seat(app->client)) {
             widget_hand_clear_selection(&pg->hand);
         }
+        if (e->value == DDZ_COMBO_BOMB)        sound_play(SND_BOMB);
+        else if (e->value == DDZ_COMBO_ROCKET) sound_play(SND_ROCKET);
+        else                                   sound_play(SND_PLAY);
         break;
 
     case DDZ_EV_PASSED:
@@ -427,6 +457,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[e->seat] = 2;
             pg->seat_played_n[e->seat] = 0;
         }
+        sound_play(SND_PASS);
         break;
 
     case DDZ_EV_MULT:
@@ -446,14 +477,17 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             swprintf(pg->status_banner, 128, L"本局结束: %s胜利！(%s)",
                      (e->value == DDZ_SIDE_LANDLORD) ? L"地主" : L"农民",
                      i_won ? L"你赢了" : L"本局惜败");
+            sound_play(i_won ? SND_WIN : SND_LOSE);
         }
         break;
 
     case DDZ_EV_ERROR:
+        sound_play(SND_ERROR);
         show_toast(pg, err_code_to_zh(e->value));
         break;
 
     case DDZ_EV_DISCONNECTED:
+        sound_play(SND_ERROR);
         pg->disconnected = 1;
         widget_timer_stop(&pg->timer);
         wcsncpy(pg->status_banner, L"连接已断开，请返回主菜单", 127);
@@ -504,18 +538,32 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
 
     if (!pg || !app || !msg) return GAME_ACT_NONE;
 
+    /* 游戏内按 M 或点左上角按钮，快速静音/恢复 */
+    if (msg->message == WM_KEYDOWN && (msg->vkcode == 'M' || msg->vkcode == 'm')) {
+        toggle_mute(pg, app);
+        return GAME_ACT_NONE;
+    }
+    if (widget_button_handle(&pg->btn_sound, msg)) {
+        toggle_mute(pg, app);
+        return GAME_ACT_NONE;
+    }
+
     if (widget_button_handle(&pg->btn_leave, msg)) {
+        sound_play(SND_CLICK);
         page_game_stop(pg, app);
         return GAME_ACT_BACK_MENU;
     }
 
     if (widget_button_handle(&pg->btn_sort, msg)) {
+        sound_play(SND_CLICK);
         widget_hand_toggle_sort(&pg->hand);
         show_toast(pg, pg->hand.sort_mode ? L"已切换: 按牌型分组理牌" : L"已切换: 按点数降序理牌");
         return GAME_ACT_NONE;
     }
 
-    widget_hand_handle(&pg->hand, msg);
+    if (widget_hand_handle(&pg->hand, msg)) {
+        sound_play(SND_SELECT);
+    }
 
     if (!app->client || pg->disconnected) return GAME_ACT_NONE;
 
@@ -525,12 +573,14 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
 
     if (pg->round_over) {
         if (widget_button_handle(&pg->btn_again, msg)) {
+            sound_play(SND_CLICK);
             if (!pg->ready_sent) {
                 ddz_client_ready(app->client);
                 pg->ready_sent = 1;
                 wcsncpy(pg->status_banner, L"已准备，等待其他玩家...", 127);
             }
         } else if (widget_button_handle(&pg->btn_back_menu, msg)) {
+            sound_play(SND_CLICK);
             page_game_stop(pg, app);
             return GAME_ACT_BACK_MENU;
         }
@@ -540,12 +590,14 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     if (phase == DDZ_PHASE_WAITING) {
         pg->btn_ready.enabled = !pg->ready_sent;
         if (widget_button_handle(&pg->btn_ready, msg)) {
+            sound_play(SND_CLICK);
             ddz_client_ready(app->client);
             pg->ready_sent = 1;
             wcsncpy(pg->status_banner, L"已准备，等待其余席位...", 127);
         }
         if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
             if (widget_button_handle(&pg->btn_fill_bots, msg)) {
+                sound_play(SND_CLICK);
                 ddz_server_fill_bots(app->local_server);
                 if (!pg->ready_sent) {
                     ddz_client_ready(app->client);
@@ -562,10 +614,10 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         pg->btn_bid2.enabled = (pg->top_bid < 2);
         pg->btn_bid3.enabled = (pg->top_bid < 3);
 
-        if (widget_button_handle(&pg->btn_bid0, msg)) ddz_client_bid(app->client, 0);
-        else if (widget_button_handle(&pg->btn_bid1, msg)) ddz_client_bid(app->client, 1);
-        else if (widget_button_handle(&pg->btn_bid2, msg)) ddz_client_bid(app->client, 2);
-        else if (widget_button_handle(&pg->btn_bid3, msg)) ddz_client_bid(app->client, 3);
+        if (widget_button_handle(&pg->btn_bid0, msg)) { sound_play(SND_BID); ddz_client_bid(app->client, 0); }
+        else if (widget_button_handle(&pg->btn_bid1, msg)) { sound_play(SND_BID); ddz_client_bid(app->client, 1); }
+        else if (widget_button_handle(&pg->btn_bid2, msg)) { sound_play(SND_BID); ddz_client_bid(app->client, 2); }
+        else if (widget_button_handle(&pg->btn_bid3, msg)) { sound_play(SND_BID); ddz_client_bid(app->client, 3); }
         return GAME_ACT_NONE;
     }
 
@@ -580,6 +632,7 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
             int rc;
 
             if (n <= 0) {
+                sound_play(SND_ERROR);
                 show_toast(pg, L"请先点击手牌选择要出的牌");
                 return GAME_ACT_NONE;
             }
@@ -587,11 +640,14 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
             rc = ddz_validate_play(hand_buf, hand_n, sel, n,
                                    pg->turn_lead ? NULL : &pg->last_combo);
             if (rc != 0) {
+                sound_play(SND_ERROR);
                 show_toast(pg, err_code_to_zh(rc));
                 return GAME_ACT_NONE;
             }
+            sound_play(SND_PLAY);
             ddz_client_play(app->client, sel, n);
         } else if (widget_button_handle(&pg->btn_pass, msg)) {
+            sound_play(SND_CLICK);
             if (!pg->turn_lead) {
                 ddz_client_pass(app->client);
             }
@@ -603,8 +659,10 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
                               pg->turn_lead ? NULL : &pg->last_combo,
                               hint, DDZ_MAX_HAND);
             if (hn > 0) {
+                sound_play(SND_SELECT);
                 widget_hand_select_cards(&pg->hand, hint, hn);
             } else {
+                sound_play(SND_ERROR);
                 show_toast(pg, L"没有能压过的牌，请点击 PASS");
             }
         }
@@ -716,6 +774,10 @@ void page_game_draw(const PageGame* pg, const AppState* app)
 
     /* Top-left leave button */
     widget_button_draw(&pg->btn_leave);
+
+    /* Top-left sound toggle (mirrors the settings page mute state) */
+    sync_sound_button((PageGame*)pg, app);
+    widget_button_draw(&pg->btn_sound);
 
     /* Top-center 3 landlord cards (always shown once landlord is decided) */
     {
