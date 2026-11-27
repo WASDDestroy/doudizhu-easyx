@@ -76,7 +76,7 @@
 飞机（三顺）、四带二、明牌、加倍、春天、托管、观战、多房间、账号系统。
 
 > 后续更新：连对、飞机（纯/带单/带对）已实现，口径见 `03-规则说明.md`；
-> 四带二及以上仍不做。
+> 四带二（6 张）也已实现（`type=13`）；四带两对及以上仍不做。
 
 > 注意：虽然倍数只是 stub，但**炸弹数量、叫/抢次数必须被记录**，否则以后补计分时要重写对局流程。stub 的"接口"要真，"计算"可以假。
 
@@ -181,7 +181,7 @@ typedef enum {
     DDZ_COMBO_SINGLE, DDZ_COMBO_PAIR, DDZ_COMBO_TRIPLE,
     DDZ_COMBO_TRIPLE_ONE, DDZ_COMBO_TRIPLE_TWO,
     DDZ_COMBO_STRAIGHT, DDZ_COMBO_BOMB, DDZ_COMBO_ROCKET,
-    /* 后续追加：PAIR_STRAIGHT / AIRPLANE / AIRPLANE_ONE / AIRPLANE_TWO */
+    /* 后续追加：PAIR_STRAIGHT / AIRPLANE / AIRPLANE_ONE / AIRPLANE_TWO / FOUR_TWO */
 } DdzComboType;
 
 typedef struct {

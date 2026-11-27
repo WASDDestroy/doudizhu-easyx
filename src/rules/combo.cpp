@@ -132,6 +132,22 @@ int ddz_identify_combo(const int* cards, int n, DdzCombo* out)
         return 0;
     }
 
+    /* 四带二：4 张同点数 + 2 张任意单牌（共 6 张）。
+       两张带牌可以同点数（按两张单牌算），也可以含 2/王。
+       本版不支持四带两对（8 张），那种牌在下面任何分支都不会命中。 */
+    if (n == 6) {
+        int r4 = -1;
+        for (r = 0; r < 15; ++r) {
+            if (cnt[r] == 4) { r4 = r; break; }
+        }
+        if (r4 >= 0) {
+            out->type = DDZ_COMBO_FOUR_TWO;
+            out->main = r4;
+            out->len  = 6;
+            return 1;
+        }
+    }
+
     /* 顺子：5..12 张、点数连续、不含 2 与王（即最大点数 <= A） */
     if (n >= 5 && n <= 12 && distinct == n) {
         int ok = 1;
@@ -509,6 +525,26 @@ int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,
                 ++chosen;
             }
             if (chosen < k) continue;
+            if (hint_candidate_ok(out, m, last)) return m;
+        }
+        break;
+    }
+
+    case DDZ_COMBO_FOUR_TWO: {
+        if (cap < 6) break;
+        for (r = last->main + 1; r < 15; ++r) {
+            int m = 0, need = 2;
+            if (cnt[r] != 4) continue;
+            for (i = 0; i < 4; ++i) out[m++] = byrank[r][i];
+            /* 带牌取四张之外最小的两张；一对可以拆成两张单牌 */
+            for (q = 0; q < 15 && need > 0; ++q) {
+                int take;
+                if (q == r || cnt[q] <= 0) continue;
+                take = (cnt[q] < need) ? cnt[q] : need;
+                for (i = 0; i < take; ++i) out[m++] = byrank[q][i];
+                need -= take;
+            }
+            if (need > 0) continue;
             if (hint_candidate_ok(out, m, last)) return m;
         }
         break;

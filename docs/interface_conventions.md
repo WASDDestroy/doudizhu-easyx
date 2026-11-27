@@ -387,7 +387,7 @@ g++.exe -std=c++17 -O2 -DUNICODE -D_UNICODE -Iinclude -Isrc -Isrc\net -Isrc\serv
 
 | 测试 | 覆盖 |
 |---|---|
-| `build\test_combo.exe`（89 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
+| `build\test_combo.exe`（112 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
 | `build\test_game.exe`（840 条） | 状态机：错误码顺序、**失败动作无副作用**、连续两家 PASS 后重新首出、流局重发、200 局全自动对局 |
 | `tests/c_compat.c` | 用 `gcc -std=c99` 编译五个对外头文件，证明其中没有 C++/STL 成分 |
 

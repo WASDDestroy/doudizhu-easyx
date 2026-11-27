@@ -161,6 +161,24 @@ static void test_identify(void)
     { int c[] = {0, 13, 26, 1, 14, 27, 2, 15, 28, 3, 16, 29,
                  4, 17, 5, 18, 6, 19, 7, 20};
       expect_type(c, 20, DDZ_COMBO_AIRPLANE_TWO, 0, "longest airplane + four pairs"); }
+
+    /* ---------------- 四带二 ---------------- */
+    { int c[] = {0, 13, 26, 39, 1, 2};
+      expect_type(c, 6, DDZ_COMBO_FOUR_TWO, 0, "four 3s + 4 5"); }
+    { int c[] = {0, 13, 26, 39, 1, 14};
+      expect_type(c, 6, DDZ_COMBO_FOUR_TWO, 0, "four 3s + a pair as two singles"); }
+    { int c[] = {0, 13, 26, 39, 52, 53};
+      expect_type(c, 6, DDZ_COMBO_FOUR_TWO, 0, "four 3s + both jokers"); }
+    { int c[] = {1, 14, 27, 40, 0, 2};
+      expect_type(c, 6, DDZ_COMBO_FOUR_TWO, 1, "four 4s + 3 5"); }
+    { int c[] = {12, 25, 38, 51, 0, 1};
+      expect_type(c, 6, DDZ_COMBO_FOUR_TWO, 12, "four 2s + 3 4"); }
+    { int c[] = {0, 13, 26, 39, 1};
+      expect_type(c, 5, -1, 0, "four + one single is not 四带二"); }
+    { int c[] = {0, 13, 26, 39, 1, 2, 3};
+      expect_type(c, 7, -1, 0, "four + three singles is illegal"); }
+    { int c[] = {0, 13, 26, 39, 1, 14, 2, 15};
+      expect_type(c, 8, -1, 0, "four + two pairs (8 cards) is not supported"); }
 }
 
 static void test_beat(void)
@@ -187,6 +205,9 @@ static void test_beat(void)
     DdzCombo airTwo = {DDZ_COMBO_AIRPLANE_TWO, 0, 10};
     DdzCombo airPure12 = {DDZ_COMBO_AIRPLANE, 0, 12};
     DdzCombo airOne12 = {DDZ_COMBO_AIRPLANE_ONE, 0, 12};
+    DdzCombo fourTwo3 = {DDZ_COMBO_FOUR_TWO, 0, 6};
+    DdzCombo fourTwo4 = {DDZ_COMBO_FOUR_TWO, 1, 6};
+    DdzCombo tripleTwo = {DDZ_COMBO_TRIPLE_TWO, 0, 5};
 
     ok(ddz_can_beat(&single6, &single5) == 1, "6 beats 5");
     ok(ddz_can_beat(&single5, &single6) == 0, "5 cannot beat 6");
@@ -215,6 +236,17 @@ static void test_beat(void)
     ok(ddz_can_beat(&ps3, &bomb3) == 0, "连对 cannot beat bomb");
     ok(ddz_can_beat(&rocket, &ps3) == 1, "rocket beats 连对");
     ok(ddz_can_beat(&ps3, &st5) == 0, "连对 cannot beat straight");
+
+    ok(ddz_can_beat(&fourTwo4, &fourTwo3) == 1, "bigger 四带二 beats smaller");
+    ok(ddz_can_beat(&fourTwo3, &fourTwo4) == 0, "smaller 四带二 cannot beat bigger");
+    ok(ddz_can_beat(&fourTwo3, &fourTwo3) == 0, "same 四带二 cannot beat itself");
+    ok(ddz_can_beat(&fourTwo3, &tripleTwo) == 0, "四带二 cannot beat 三带二");
+    ok(ddz_can_beat(&tripleTwo, &fourTwo3) == 0, "三带二 cannot beat 四带二");
+    ok(ddz_can_beat(&bomb3, &fourTwo3) == 1, "bomb beats 四带二");
+    ok(ddz_can_beat(&fourTwo3, &bomb3) == 0, "四带二 cannot beat bomb");
+    ok(ddz_can_beat(&rocket, &fourTwo3) == 1, "rocket beats 四带二");
+    ok(ddz_can_beat(&fourTwo3, &ps3) == 0, "四带二 and 连对 are different types");
+    ok(ddz_can_beat(&fourTwo3, NULL) == 1, "lead: 四带二 is playable");
 }
 
 static void test_validate(void)
@@ -247,6 +279,19 @@ static void test_validate(void)
            "445566 beats 334455");
         ok(ddz_validate_play(handPS, 8, psSame, 6, &lastPS) == DDZ_ERR_CANNOT_BEAT,
            "334455 cannot beat 334455");
+    }
+
+    /* 四带二：6 张，比四张的 rank；同样大压不过 */
+    {
+        int handFT[] = {0, 13, 26, 39, 1, 14, 27, 40, 2, 5};
+        DdzCombo lastFT = {DDZ_COMBO_FOUR_TWO, 0, 6};
+        int ftBeat[] = {1, 14, 27, 40, 0, 2};
+        int ftSame[] = {0, 13, 26, 39, 1, 2};
+
+        ok(ddz_validate_play(handFT, 10, ftBeat, 6, &lastFT) == DDZ_OK,
+           "4444+35 beats 3333+45");
+        ok(ddz_validate_play(handFT, 10, ftSame, 6, &lastFT) == DDZ_ERR_CANNOT_BEAT,
+           "3333+45 cannot beat 3333+45");
     }
 }
 
@@ -302,6 +347,24 @@ static void test_hint(void)
         DdzCombo lastAir = {DDZ_COMBO_AIRPLANE, 1, 6};
         expect_hint(bombHand, 5, &lastAir, DDZ_COMBO_BOMB,
                     "hint falls back to bomb vs airplane");
+    }
+    {
+        int handFT[] = {0, 13, 26, 39, 1, 14, 27, 40, 2, 5};  /* 3333 4444 5 6 */
+        DdzCombo lastFT = {DDZ_COMBO_FOUR_TWO, 0, 6};
+        expect_hint(handFT, 10, &lastFT, DDZ_COMBO_FOUR_TWO,
+                    "hint 四带二 4444 + two kickers");
+    }
+    {
+        int handFT[] = {0, 13, 26, 39, 2, 5};            /* 没有更大的四张，但有炸弹 */
+        DdzCombo lastFT = {DDZ_COMBO_FOUR_TWO, 1, 6};
+        expect_hint(handFT, 6, &lastFT, DDZ_COMBO_BOMB,
+                    "hint falls back to bomb vs 四带二");
+    }
+    {
+        int noFT[] = {0, 13, 1, 14, 2, 15};              /* 对子多，但没有四张 */
+        DdzCombo lastFT = {DDZ_COMBO_FOUR_TWO, 1, 6};
+        ok(ddz_hint(noFT, 6, &lastFT, out, 8) == 0,
+           "no quad, no bomb: 四带二 cannot be beaten -> hint returns 0");
     }
 
     /* 同样大的连对压不过，且手里没有炸弹/王炸 → 0 */
