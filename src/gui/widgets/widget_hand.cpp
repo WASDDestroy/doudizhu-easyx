@@ -198,6 +198,23 @@ int widget_hand_get_selected(const WidgetHand* h, int* out, int cap)
     return n;
 }
 
+int widget_hand_get_card_rect(const WidgetHand* h, int card_id, UiRect* out_rect)
+{
+    int x0, cy, cw, ch, step;
+    int i;
+
+    if (!h || !out_rect || h->count <= 0) return 0;
+
+    hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
+    for (i = 0; i < h->count; ++i) {
+        if (h->cards[i] == card_id) {
+            *out_rect = ui_rect_make(x0 + i * step, cy - hand_card_lift(h, i), cw, ch);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 {
     int x0, cy, cw, ch, step;
