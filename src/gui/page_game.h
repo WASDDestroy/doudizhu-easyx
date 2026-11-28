@@ -15,6 +15,18 @@ typedef enum {
 } GameAction;
 
 typedef struct {
+    int    active;
+    int    count;
+    int    cards[DDZ_MAX_HAND];
+    int    is_bomb;
+    int    from_self;
+    UiRect src_rects[DDZ_MAX_HAND];
+    DWORD  start_tick;
+    DWORD  duration_ms;
+    DWORD  stagger_ms;
+} PlayCardAnim;
+
+typedef struct {
     GameScaffold gs;
     WidgetHand   hand;
     WidgetAvatar avatar_left;
@@ -60,6 +72,7 @@ typedef struct {
     int          seat_played[DDZ_NUM_SEATS][DDZ_MAX_HAND];
     int          seat_played_n[DDZ_NUM_SEATS];
     int          seat_bid_score[DDZ_NUM_SEATS];
+    PlayCardAnim seat_play_anim[DDZ_NUM_SEATS];
 
     int          top_bid;
     int          turn_lead;

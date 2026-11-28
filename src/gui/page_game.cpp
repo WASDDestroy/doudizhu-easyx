@@ -7,6 +7,35 @@
 #include <string.h>
 #include <wchar.h>
 
+#define PLAY_ANIM_DURATION_MS  260
+#define PLAY_ANIM_STAGGER_STEP 14
+#define PLAY_ANIM_STAGGER_MAX  70
+#define PLAY_ANIM_HOLD_CLEARED 140
+
+static int anim_round_f(float v)
+{
+    return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
+}
+
+static void cancel_seat_play_anim(PageGame* pg, int seat)
+{
+    if (!pg || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    pg->seat_play_anim[seat].active = 0;
+}
+
+static void cancel_all_play_anims(PageGame* pg)
+{
+    int i;
+    if (!pg) return;
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        pg->seat_play_anim[i].active = 0;
+    }
+}
+
+static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
+                                 const int* cards, int ncards, int combo_type);
+static void tick_play_anims(PageGame* pg);
+
 static const wchar_t* err_code_to_zh(int code)
 {
     switch (code) {
@@ -73,6 +102,7 @@ static void reset_table_state(PageGame* pg)
         pg->seat_played_n[i] = 0;
         pg->seat_bid_score[i] = 0;
     }
+    cancel_all_play_anims(pg);
     widget_hand_set_cards(&pg->hand, NULL, 0);
     widget_timer_stop(&pg->timer);
     pg->toast_msg[0] = L'\0';
@@ -349,6 +379,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_played_n[i] = 0;
             pg->seat_bid_score[i] = 0;
         }
+        cancel_all_play_anims(pg);
         refresh_seat_names(pg, app->client);
         sound_play(SND_DEAL);
         wcsncpy(pg->status_banner, L"牌局开始，进入叫地主阶段", 127);
@@ -378,6 +409,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[e->seat] = 3;
             pg->seat_bid_score[e->seat] = e->value;
         }
+        cancel_seat_play_anim(pg, e->seat);
         sound_play(SND_BID);
         break;
 
@@ -391,6 +423,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[i] = 0;
             pg->seat_played_n[i] = 0;
         }
+        cancel_all_play_anims(pg);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             swprintf(pg->status_banner, 128, L"%s 成为地主 (底分 %d)",
                      pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家",
@@ -406,6 +439,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_played_n[i] = 0;
             pg->seat_bid_score[i] = 0;
         }
+        cancel_all_play_anims(pg);
         sound_play(SND_DEAL);
         show_toast(pg, L"三家都不叫地主，重新发牌！");
         break;
@@ -437,6 +471,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         break;
 
     case DDZ_EV_PLAYED:
+        start_seat_play_anim(pg, app, e->seat, e->cards, e->ncards, e->value);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 1;
             pg->seat_played_n[e->seat] = e->ncards;
@@ -457,6 +492,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[e->seat] = 2;
             pg->seat_played_n[e->seat] = 0;
         }
+        cancel_seat_play_anim(pg, e->seat);
         sound_play(SND_PASS);
         break;
 
@@ -508,6 +544,7 @@ void page_game_update(PageGame* pg, AppState* app)
 
     widget_timer_tick(&pg->timer);
     widget_hand_tick(&pg->hand);
+    tick_play_anims(pg);
 
     if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
         pg->toast_msg[0] = L'\0';
@@ -671,34 +708,207 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     return GAME_ACT_NONE;
 }
 
+static void played_zone_compute_layout(const UiRect* r, int ncards,
+                                       int* out_sx, int* out_sy,
+                                       int* out_cw, int* out_ch,
+                                       int* out_step)
+{
+    int cw = 52;
+    int ch = 74;
+    int step = 24;
+    int total_w;
+
+    if (ncards > 1) {
+        int max_span = r->w - cw;
+        if (step * (ncards - 1) > max_span && max_span > 0) {
+            step = max_span / (ncards - 1);
+            if (step < 14) step = 14;
+        }
+    }
+    total_w = (ncards > 0) ? (cw + (ncards - 1) * step) : 0;
+    *out_sx = r->x + (r->w - total_w) / 2;
+    *out_sy = r->y + (r->h - ch) / 2;
+    *out_cw = cw;
+    *out_ch = ch;
+    *out_step = step;
+}
+
+static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
+                                 const int* cards, int ncards, int combo_type)
+{
+    PlayCardAnim* a;
+    int my_seat = 0;
+    int right_seat;
+    int left_seat;
+    int n, i;
+
+    if (!pg || !cards || ncards <= 0 || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+
+    if (app && app->client) {
+        int s = ddz_client_my_seat(app->client);
+        if (s >= 0 && s < DDZ_NUM_SEATS) my_seat = s;
+    }
+    right_seat = (my_seat + 1) % DDZ_NUM_SEATS;
+    left_seat  = (my_seat + 2) % DDZ_NUM_SEATS;
+    (void)right_seat;
+
+    n = (ncards > DDZ_MAX_HAND) ? DDZ_MAX_HAND : ncards;
+    a = &pg->seat_play_anim[seat];
+    memset(a, 0, sizeof(*a));
+    a->count = n;
+    for (i = 0; i < n; ++i) {
+        a->cards[i] = cards[i];
+    }
+
+    if (combo_type == DDZ_COMBO_BOMB || combo_type == DDZ_COMBO_ROCKET) {
+        a->is_bomb = 1;
+    } else {
+        DdzCombo c;
+        if (ddz_identify_combo(a->cards, n, &c)) {
+            if (c.type == DDZ_COMBO_BOMB || c.type == DDZ_COMBO_ROCKET) {
+                a->is_bomb = 1;
+            }
+        }
+    }
+
+    if (seat == my_seat) {
+        a->from_self = 1;
+        for (i = 0; i < n; ++i) {
+            if (!widget_hand_get_card_rect(&pg->hand, a->cards[i], &a->src_rects[i])) {
+                UiRect hr = pg->gs.hand_rect;
+                int fw = 78;
+                int fh = 112;
+                a->src_rects[i] = ui_rect_make(hr.x + (hr.w - fw) / 2,
+                                               hr.y + hr.h - fh - 4,
+                                               fw, fh);
+            }
+        }
+    } else if (seat == left_seat) {
+        UiRect ar = pg->gs.left_avatar_rect;
+        int src_w = 40;
+        int src_h = 56;
+        int base_x = ar.x + ar.w - src_w / 2;
+        int base_y = ar.y + (ar.h - src_h) / 2;
+        a->from_self = 0;
+        for (i = 0; i < n; ++i) {
+            int fan = (i < 4) ? (i * 2) : 8;
+            a->src_rects[i] = ui_rect_make(base_x + fan, base_y, src_w, src_h);
+        }
+    } else {
+        UiRect ar = pg->gs.right_avatar_rect;
+        int src_w = 40;
+        int src_h = 56;
+        int base_x = ar.x - src_w / 2;
+        int base_y = ar.y + (ar.h - src_h) / 2;
+        a->from_self = 0;
+        for (i = 0; i < n; ++i) {
+            int fan = (i < 4) ? (i * 2) : 8;
+            a->src_rects[i] = ui_rect_make(base_x - fan, base_y, src_w, src_h);
+        }
+    }
+
+    if (n > 1) {
+        DWORD s = (DWORD)((n - 1) * PLAY_ANIM_STAGGER_STEP);
+        if (s > PLAY_ANIM_STAGGER_MAX) s = PLAY_ANIM_STAGGER_MAX;
+        a->stagger_ms = s;
+    } else {
+        a->stagger_ms = 0;
+    }
+    a->duration_ms = PLAY_ANIM_DURATION_MS;
+    a->start_tick  = GetTickCount();
+    a->active      = 1;
+}
+
+static void tick_play_anims(PageGame* pg)
+{
+    DWORD now;
+    int seat;
+
+    if (!pg) return;
+    now = GetTickCount();
+
+    for (seat = 0; seat < DDZ_NUM_SEATS; ++seat) {
+        PlayCardAnim* a = &pg->seat_play_anim[seat];
+        DWORD elapsed;
+        DWORD total_ms;
+
+        if (!a->active) continue;
+        elapsed  = now - a->start_tick;
+        total_ms = a->duration_ms + a->stagger_ms;
+        if (pg->seat_action[seat] != 1) {
+            total_ms += PLAY_ANIM_HOLD_CLEARED;
+        }
+        if (elapsed >= total_ms) {
+            a->active = 0;
+        }
+    }
+}
+
+static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone)
+{
+    int dst_sx, dst_sy, dst_cw, dst_ch, dst_step;
+    DWORD elapsed;
+    int vis;
+    float arc_h;
+    int i;
+
+    if (!anim || !anim->active || anim->count <= 0 || !dst_zone) return;
+
+    played_zone_compute_layout(dst_zone, anim->count,
+                               &dst_sx, &dst_sy, &dst_cw, &dst_ch, &dst_step);
+    elapsed = GetTickCount() - anim->start_tick;
+    vis     = anim->is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL;
+    arc_h   = anim->from_self ? 24.0f : 18.0f;
+
+    for (i = 0; i < anim->count; ++i) {
+        DWORD delay = (anim->count > 1)
+                    ? (anim->stagger_ms * (DWORD)i) / (DWORD)(anim->count - 1)
+                    : 0;
+        float u, inv, ease, arc;
+        int dst_x, dst_y;
+        int cur_x, cur_y, cur_w, cur_h;
+        const UiRect* sr = &anim->src_rects[i];
+
+        if (elapsed <= delay) {
+            u = 0.0f;
+        } else if (elapsed >= delay + anim->duration_ms) {
+            u = 1.0f;
+        } else {
+            u = (float)(elapsed - delay) / (float)anim->duration_ms;
+        }
+
+        inv  = 1.0f - u;
+        ease = 1.0f - inv * inv * inv;
+        arc  = 4.0f * u * (1.0f - u) * arc_h;
+
+        dst_x = dst_sx + i * dst_step;
+        dst_y = dst_sy;
+
+        cur_x = anim_round_f((float)sr->x + ((float)dst_x - (float)sr->x) * ease);
+        cur_y = anim_round_f((float)sr->y + ((float)dst_y - (float)sr->y) * ease - arc);
+        cur_w = anim_round_f((float)sr->w + ((float)dst_cw - (float)sr->w) * ease);
+        cur_h = anim_round_f((float)sr->h + ((float)dst_ch - (float)sr->h) * ease);
+
+        widget_card_draw(anim->cards[i], cur_x, cur_y, cur_w, cur_h, vis);
+    }
+}
+
 static void draw_played_zone(const UiRect* r, int action, const int* cards, int ncards, int bid_score)
 {
     if (!r) return;
     if (action == 1 && ncards > 0) {
-        int cw = 52;
-        int ch = 74;
-        int step = 24;
-        int total_w;
+        int cw, ch, step;
         int sx, sy, i;
         DdzCombo c;
         int is_bomb = 0;
 
-        if (ncards > 1) {
-            int max_span = r->w - cw;
-            if (step * (ncards - 1) > max_span && max_span > 0) {
-                step = max_span / (ncards - 1);
-                if (step < 14) step = 14;
-            }
-        }
+        played_zone_compute_layout(r, ncards, &sx, &sy, &cw, &ch, &step);
         if (ddz_identify_combo(cards, ncards, &c)) {
             if (c.type == DDZ_COMBO_BOMB || c.type == DDZ_COMBO_ROCKET) {
                 is_bomb = 1;
             }
         }
 
-        total_w = cw + (ncards - 1) * step;
-        sx = r->x + (r->w - total_w) / 2;
-        sy = r->y + (r->h - ch) / 2;
         for (i = 0; i < ncards; ++i) {
             widget_card_draw(cards[i], sx + i * step, sy, cw, ch,
                              is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL);
@@ -844,13 +1054,19 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     }
 
     /* Played cards / pass / bid bubbles */
-    draw_played_zone(&pg->gs.left_played_rect, pg->seat_action[left_seat],
+    draw_played_zone(&pg->gs.left_played_rect,
+                     (pg->seat_play_anim[left_seat].active && pg->seat_action[left_seat] == 1)
+                         ? 0 : pg->seat_action[left_seat],
                      pg->seat_played[left_seat], pg->seat_played_n[left_seat],
                      pg->seat_bid_score[left_seat]);
-    draw_played_zone(&pg->gs.right_played_rect, pg->seat_action[right_seat],
+    draw_played_zone(&pg->gs.right_played_rect,
+                     (pg->seat_play_anim[right_seat].active && pg->seat_action[right_seat] == 1)
+                         ? 0 : pg->seat_action[right_seat],
                      pg->seat_played[right_seat], pg->seat_played_n[right_seat],
                      pg->seat_bid_score[right_seat]);
-    draw_played_zone(&pg->gs.self_played_rect, pg->seat_action[my_seat],
+    draw_played_zone(&pg->gs.self_played_rect,
+                     (pg->seat_play_anim[my_seat].active && pg->seat_action[my_seat] == 1)
+                         ? 0 : pg->seat_action[my_seat],
                      pg->seat_played[my_seat], pg->seat_played_n[my_seat],
                      pg->seat_bid_score[my_seat]);
 
@@ -881,6 +1097,11 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     /* Bottom sort button & player hand */
     widget_button_draw(&pg->btn_sort);
     widget_hand_draw(&pg->hand);
+
+    /* Flying play-card animations */
+    draw_play_anim(&pg->seat_play_anim[left_seat], &pg->gs.left_played_rect);
+    draw_play_anim(&pg->seat_play_anim[right_seat], &pg->gs.right_played_rect);
+    draw_play_anim(&pg->seat_play_anim[my_seat], &pg->gs.self_played_rect);
 
     /* Temporary toast banner */
     if (pg->toast_msg[0] != L'\0') {
