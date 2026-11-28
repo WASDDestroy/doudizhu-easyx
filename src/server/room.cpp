@@ -7,18 +7,18 @@
  *  规范：docs/01-协议规范.md
  * ========================================================================== */
 #include <winsock2.h>
+#include <windows.h>
 
 #include "tcp.h"
 #include "game.h"
 #include "ddz_server.h"
 #include "ddz_bot.h"
 
-#include <cstdarg>
-#include <cstdio>
-#include <cstring>
-#include <cstdlib>
-#include <ctime>
-#include <thread>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
 
 struct DdzServer {
     DdzServerConfig cfg;
@@ -34,7 +34,7 @@ struct DdzServer {
 
     volatile int    running;
     volatile int    fill_bots_req;
-    std::thread*    th;
+    HANDLE          th;
     char            err[256];
     int             round_no;
     unsigned        seed_used;
@@ -49,7 +49,7 @@ const char* ddz_server_last_error(void)
 
 static void set_err(const char* what)
 {
-    std::snprintf(g_err, sizeof(g_err), "%s", what);
+    snprintf(g_err, sizeof(g_err), "%s", what);
 }
 
 /* ------------------------------------------------------------- 错误文案 */
@@ -81,10 +81,10 @@ static void vlog(DdzServer* s, const char* fmt, ...)
     va_list ap;
     if (!s->cfg.verbose) return;
     va_start(ap, fmt);
-    std::vprintf(fmt, ap);
+    vprintf(fmt, ap);
     va_end(ap);
-    std::printf("\n");
-    std::fflush(stdout);
+    printf("\n");
+    fflush(stdout);
 }
 
 /* ------------------------------------------------------------- 发送 */
@@ -103,10 +103,10 @@ static void flush(DdzServer* s)
     for (i = 0; i < s->out->n; ++i) {
         if (s->cfg.verbose) {
             char who[16];
-            if (s->out->target[i] < 0) std::snprintf(who, sizeof(who), "all");
-            else std::snprintf(who, sizeof(who), "%d", s->out->target[i]);
-            std::printf("  out(%-3s) %s\n", who, s->out->line[i]);
-            std::fflush(stdout);
+            if (s->out->target[i] < 0) snprintf(who, sizeof(who), "all");
+            else snprintf(who, sizeof(who), "%d", s->out->target[i]);
+            printf("  out(%-3s) %s\n", who, s->out->line[i]);
+            fflush(stdout);
         }
         if (s->out->target[i] < 0) {
             for (k = 0; k < DDZ_NUM_SEATS; ++k) {
@@ -123,7 +123,7 @@ static void flush(DdzServer* s)
 static void send_err(DdzServer* s, int seat, int code)
 {
     char buf[DDZ_LINE_MAX];
-    std::snprintf(buf, sizeof(buf), "ERR %d %s", code, err_text(code));
+    snprintf(buf, sizeof(buf), "ERR %d %s", code, err_text(code));
     deliver(s, seat, buf);
 }
 
@@ -134,7 +134,7 @@ static void broadcast(DdzServer* s, const char* fmt, ...)
     int k;
 
     va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
     for (k = 0; k < DDZ_NUM_SEATS; ++k) deliver(s, k, buf);
@@ -163,7 +163,7 @@ static int parse_int(const char* tok, int* out)
     char* end = NULL;
     long v;
     if (!tok || !*tok) return 0;
-    v = std::strtol(tok, &end, 10);
+    v = strtol(tok, &end, 10);
     if (!end || *end != '\0') return 0;
     *out = (int)v;
     return 1;
@@ -202,10 +202,10 @@ static void check_start(DdzServer* s)
 static void after_action(DdzServer* s)
 {
     if (game_phase(s->game) == DDZ_PHASE_OVER) {
-        std::printf("[game] round %d over: side=%d winner_seat=%d base=%d mult=%d\n",
+        printf("[game] round %d over: side=%d winner_seat=%d base=%d mult=%d\n",
                     s->round_no, game_win_side(s->game), game_win_seat(s->game),
                     game_base(s->game), game_mult(s->game));
-        std::fflush(stdout);
+        fflush(stdout);
 
         /* 一局结束：回到 WAITING，人类需要重新 READY（bot 始终就绪） */
         reset_ready(s);
@@ -301,7 +301,7 @@ static void on_disconnect(DdzServer* s, int seat)
     int was_joined = s->joined[seat];
     char name[DDZ_NICK_LEN];
 
-    std::memcpy(name, s->nick[seat], sizeof(name));
+    memcpy(name, s->nick[seat], sizeof(name));
     name[DDZ_NICK_LEN - 1] = '\0';
 
     if (s->conn[seat]) {
@@ -338,23 +338,23 @@ static void handle_line(DdzServer* s, int seat, char* line)
 
     vlog(s, "  C%d->   %s", seat, cmd);
 
-    if (std::strcmp(cmd, "JOIN") == 0) {
+    if (strcmp(cmd, "JOIN") == 0) {
         char* nick = next_tok(&p);
         if (!nick || !*nick) { send_err(s, seat, DDZ_ERR_BAD_COMMAND); return; }
         if (s->joined[seat]) { send_err(s, seat, DDZ_ERR_ALREADY_JOINED); return; }
 
-        std::strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
+        strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
         s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
         s->joined[seat] = 1;
 
         {
             char buf[DDZ_LINE_MAX];
             int k;
-            std::snprintf(buf, sizeof(buf), "HELLO %d %d", DDZ_PROTOCOL_VERSION, seat);
+            snprintf(buf, sizeof(buf), "HELLO %d %d", DDZ_PROTOCOL_VERSION, seat);
             deliver(s, seat, buf);
             for (k = 0; k < DDZ_NUM_SEATS; ++k) {
                 if (k != seat && (s->joined[k] || s->is_bot[k])) {
-                    std::snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
+                    snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
                     deliver(s, seat, buf);
                 }
             }
@@ -364,7 +364,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "PING") == 0) {
+    if (strcmp(cmd, "PING") == 0) {
         deliver(s, seat, "PONG");
         return;
     }
@@ -374,12 +374,12 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "QUIT") == 0) {
+    if (strcmp(cmd, "QUIT") == 0) {
         on_disconnect(s, seat);
         return;
     }
 
-    if (std::strcmp(cmd, "READY") == 0) {
+    if (strcmp(cmd, "READY") == 0) {
         if (game_phase(s->game) != DDZ_PHASE_WAITING) {
             send_err(s, seat, DDZ_ERR_BAD_PHASE);
             return;
@@ -389,7 +389,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "BID") == 0) {
+    if (strcmp(cmd, "BID") == 0) {
         char* tok = next_tok(&p);
         int v, rc;
         if (!parse_int(tok, &v)) { send_err(s, seat, DDZ_ERR_BAD_COMMAND); return; }
@@ -400,7 +400,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "PLAY") == 0) {
+    if (strcmp(cmd, "PLAY") == 0) {
         int cards[DDZ_MAX_HAND];
         int n = 0, rc;
         char* tok;
@@ -420,7 +420,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "PASS") == 0) {
+    if (strcmp(cmd, "PASS") == 0) {
         int rc = game_pass(s->game, seat, s->out);
         if (rc != 0) { send_err(s, seat, rc); return; }
         flush(s);
@@ -428,7 +428,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (std::strcmp(cmd, "SYNC") == 0) {
+    if (strcmp(cmd, "SYNC") == 0) {
         char buf[DDZ_LINE_MAX];
         char hbuf[DDZ_LINE_MAX];
         game_state_line(s->game, buf, sizeof(buf));
@@ -524,7 +524,7 @@ static void step(DdzServer* s)
                 if (!s->is_bot[i] && !s->joined[i]) {
                     s->is_bot[i] = 1;
                     s->ready[i] = 1;
-                    std::snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+                    snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
                     broadcast(s, "SEAT %d %s", i, s->nick[i]);
                 }
             }
@@ -544,7 +544,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
 
     if (net_init() != 0) { set_err(net_last_error()); return NULL; }
 
-    s = (DdzServer*)std::calloc(1, sizeof(DdzServer));
+    s = (DdzServer*)calloc(1, sizeof(DdzServer));
     if (!s) { net_shutdown(); set_err("out of memory"); return NULL; }
 
     if (cfg) s->cfg = *cfg;
@@ -557,14 +557,14 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     s->th = NULL;
     s->round_no = 0;
 
-    s->out = (DdzOutbox*)std::calloc(1, sizeof(DdzOutbox));
-    s->seed_used = s->cfg.seed ? s->cfg.seed : (unsigned)std::time(NULL);
+    s->out = (DdzOutbox*)calloc(1, sizeof(DdzOutbox));
+    s->seed_used = s->cfg.seed ? s->cfg.seed : (unsigned)time(NULL);
     s->game = game_new(s->seed_used);
     if (!s->out || !s->game) {
         set_err("out of memory");
-        std::free(s->out);
+        free(s->out);
         game_free(s->game);
-        std::free(s);
+        free(s);
         net_shutdown();
         return NULL;
     }
@@ -576,7 +576,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         s->joined[i] = 0;
         s->conn[i] = NULL;
         if (s->is_bot[i]) {
-            std::snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+            snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
         } else {
             s->nick[i][0] = '\0';
         }
@@ -586,8 +586,8 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     if (!s->lst) {
         set_err(net_last_error());
         game_free(s->game);
-        std::free(s->out);
-        std::free(s);
+        free(s->out);
+        free(s);
         net_shutdown();
         return NULL;
     }
@@ -602,12 +602,12 @@ int ddz_server_run(DdzServer* s)
     if (!s) return -1;
 
     net_local_ip(ip, sizeof(ip));
-    std::printf("ddz_server listening on %s:%d\n", ip, s->cfg.port);
-    std::printf("  bots mask = %d, seed = %u%s\n",
+    printf("ddz_server listening on %s:%d\n", ip, s->cfg.port);
+    printf("  bots mask = %d, seed = %u%s\n",
                 s->cfg.bot_seats, s->seed_used, s->cfg.seed ? "" : " (time)");
-    std::printf("  clients on this LAN connect to %s:%d\n", ip, s->cfg.port);
-    std::printf("  waiting for players... (Ctrl+C to stop)\n");
-    std::fflush(stdout);
+    printf("  clients on this LAN connect to %s:%d\n", ip, s->cfg.port);
+    printf("  waiting for players... (Ctrl+C to stop)\n");
+    fflush(stdout);
 
     s->running = 1;
 
@@ -619,10 +619,16 @@ int ddz_server_run(DdzServer* s)
     return 0;
 }
 
+static DWORD WINAPI server_thread_proc(LPVOID arg)
+{
+    ddz_server_run((DdzServer*)arg);
+    return 0;
+}
+
 int ddz_server_start_async(DdzServer* s)
 {
     if (!s || s->th) return -1;
-    s->th = new std::thread([s]() { ddz_server_run(s); });
+    s->th = CreateThread(NULL, 0, server_thread_proc, s, 0, NULL);
     return s->th ? 0 : -1;
 }
 
@@ -647,8 +653,8 @@ void ddz_server_free(DdzServer* s)
 
     s->running = 0;
     if (s->th) {
-        s->th->join();
-        delete s->th;
+        WaitForSingleObject(s->th, INFINITE);
+        CloseHandle(s->th);
         s->th = NULL;
     }
 
@@ -657,8 +663,8 @@ void ddz_server_free(DdzServer* s)
     }
     if (s->lst) { net_listener_free(s->lst); s->lst = NULL; }
     game_free(s->game);
-    std::free(s->out);
-    std::free(s);
+    free(s->out);
+    free(s);
     net_shutdown();
     set_err("");
 }

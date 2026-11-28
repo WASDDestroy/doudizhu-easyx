@@ -9,7 +9,7 @@ int main()
 {
     initgraph(640, 480);
     HWND wnd = GetHWnd();
-    if (wnd == nullptr)
+    if (wnd == NULL)
         return 1;
 
     setbkcolor(RGB(24, 24, 32));
@@ -31,7 +31,7 @@ int main()
     cleardevice();
     setlinecolor(RGB(255, 255, 0));
     line(0, 0, 159, 119);
-    SetWorkingImage(nullptr);
+    SetWorkingImage(NULL);
     putimage(440, 320, &img);
 
     // message pump for a few frames
@@ -46,7 +46,7 @@ int main()
     }
 
     saveimage("build\\easyx_smoke.bmp");
-    bool saved = GetFileAttributesA("build\\easyx_smoke.bmp") != INVALID_FILE_ATTRIBUTES;
+    int saved = GetFileAttributesA("build\\easyx_smoke.bmp") != INVALID_FILE_ATTRIBUTES;
     closegraph();
     return saved ? 0 : 2;
 }

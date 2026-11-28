@@ -4,8 +4,9 @@
  *  验收标准来自 docs/03-规则说明.md §9。
  *  用法：build.bat test  然后  build\test_combo.exe
  * ========================================================================== */
-#include <cstdio>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "ddz_rules.h"
 
@@ -18,7 +19,7 @@ static void ok(int cond, const char* what)
         ++g_pass;
     } else {
         ++g_fail;
-        std::printf("  FAIL: %s\n", what);
+        printf("  FAIL: %s\n", what);
     }
 }
 
@@ -27,13 +28,13 @@ static void expect_type(const int* cards, int n, int want_type, int want_main,
                         const char* what)
 {
     DdzCombo c;
-    std::memset(&c, 0, sizeof(c));
+    memset(&c, 0, sizeof(c));
     int got = ddz_identify_combo(cards, n, &c);
 
     if (want_type < 0) {
         if (got) {
             ++g_fail;
-            std::printf("  FAIL: %s (expected illegal, got type=%d main=%d)\n",
+            printf("  FAIL: %s (expected illegal, got type=%d main=%d)\n",
                         what, c.type, c.main);
         } else {
             ++g_pass;
@@ -42,12 +43,12 @@ static void expect_type(const int* cards, int n, int want_type, int want_main,
     }
     if (!got) {
         ++g_fail;
-        std::printf("  FAIL: %s (expected type=%d, got illegal)\n", what, want_type);
+        printf("  FAIL: %s (expected type=%d, got illegal)\n", what, want_type);
         return;
     }
     if (c.type != want_type || c.main != want_main || c.len != n) {
         ++g_fail;
-        std::printf("  FAIL: %s (expected t=%d m=%d, got t=%d m=%d len=%d)\n",
+        printf("  FAIL: %s (expected t=%d m=%d, got t=%d m=%d len=%d)\n",
                     what, want_type, want_main, c.type, c.main, c.len);
         return;
     }
@@ -64,17 +65,17 @@ static void expect_hint(const int* hand, int hn, const DdzCombo* last,
 
     if (n <= 0) {
         ++g_fail;
-        std::printf("  FAIL: %s (hint returned nothing)\n", what);
+        printf("  FAIL: %s (hint returned nothing)\n", what);
         return;
     }
     if (!ddz_identify_combo(out, n, &c)) {
         ++g_fail;
-        std::printf("  FAIL: %s (hint result is illegal)\n", what);
+        printf("  FAIL: %s (hint result is illegal)\n", what);
         return;
     }
     if (c.type != want_type || !ddz_can_beat(&c, last)) {
         ++g_fail;
-        std::printf("  FAIL: %s (hint t=%d main=%d len=%d, cannot beat)\n",
+        printf("  FAIL: %s (hint t=%d main=%d len=%d, cannot beat)\n",
                     what, c.type, c.main, c.len);
         return;
     }
@@ -83,7 +84,7 @@ static void expect_hint(const int* hand, int hn, const DdzCombo* last,
 
 static void test_identify(void)
 {
-    std::printf("[identify]\n");
+    printf("[identify]\n");
 
     { int c[] = {0};                        expect_type(c, 1, DDZ_COMBO_SINGLE, 0, "single 3"); }
     { int c[] = {0, 13};                    expect_type(c, 2, DDZ_COMBO_PAIR, 0, "pair of 3"); }
@@ -183,7 +184,7 @@ static void test_identify(void)
 
 static void test_beat(void)
 {
-    std::printf("[can_beat]\n");
+    printf("[can_beat]\n");
 
     DdzCombo single5 = {DDZ_COMBO_SINGLE, 2, 1};
     DdzCombo single6 = {DDZ_COMBO_SINGLE, 3, 1};
@@ -251,7 +252,7 @@ static void test_beat(void)
 
 static void test_validate(void)
 {
-    std::printf("[validate_play]\n");
+    printf("[validate_play]\n");
 
     int hand[] = {0, 1, 13, 26};
     DdzCombo last5 = {DDZ_COMBO_SINGLE, 2, 1};
@@ -297,7 +298,7 @@ static void test_validate(void)
 
 static void test_hint(void)
 {
-    std::printf("[hint]\n");
+    printf("[hint]\n");
 
     int hand[] = {0, 13, 5, 18, 31, 44, 9, 22};   /* 3,3,8,8,8,8,10,10(z?) */
     int out[8];
@@ -395,6 +396,6 @@ int main(void)
     test_validate();
     test_hint();
 
-    std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

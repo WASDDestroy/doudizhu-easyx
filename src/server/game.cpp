@@ -5,10 +5,10 @@
  * ========================================================================== */
 #include "game.h"
 
-#include <cstdarg>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 struct DdzGame {
     unsigned rng;
@@ -49,7 +49,7 @@ void outbox_add(DdzOutbox* o, int target, const char* fmt, ...)
     if (!o || o->n >= DDZ_OUTBOX_MAX) return;
 
     va_start(ap, fmt);
-    std::vsnprintf(o->line[o->n], DDZ_LINE_MAX, fmt, ap);
+    vsnprintf(o->line[o->n], DDZ_LINE_MAX, fmt, ap);
     va_end(ap);
 
     o->target[o->n] = target;
@@ -72,7 +72,7 @@ static unsigned rng_next(unsigned* s)
 
 static void count_line(const DdzGame* g, char* buf, int cap)
 {
-    std::snprintf(buf, (size_t)cap, "COUNT %d %d %d",
+    snprintf(buf, (size_t)cap, "COUNT %d %d %d",
                   g->n[0], g->n[1], g->n[2]);
 }
 
@@ -81,11 +81,11 @@ void game_hand_line(const DdzGame* g, int seat, char* buf, int cap)
     int i, m;
 
     if (!buf || cap <= 0) return;
-    m = std::snprintf(buf, (size_t)cap, "HAND");
+    m = snprintf(buf, (size_t)cap, "HAND");
     for (i = 0; i < g->n[seat]; ++i) {
         int w;
         if (m >= cap - 1) break;
-        w = std::snprintf(buf + m, (size_t)(cap - m), " %d", g->hand[seat][i]);
+        w = snprintf(buf + m, (size_t)(cap - m), " %d", g->hand[seat][i]);
         if (w < 0) break;
         m += w;
     }
@@ -98,7 +98,7 @@ void game_state_line(const DdzGame* g, char* buf, int cap)
 
     if (ls < 0) { ls = -1; lt = 0; lm = 0; ll = 0; }
 
-    std::snprintf(buf, (size_t)cap,
+    snprintf(buf, (size_t)cap,
                   "STATE %d %d %d %d %d %d %d %d %d %d %d %d %d",
                   g->phase, g->cur, g->landlord, g->base, g->mult,
                   g->top_bid, g->n[0], g->n[1], g->n[2], ls, lt, lm, ll);
@@ -108,7 +108,7 @@ void game_state_line(const DdzGame* g, char* buf, int cap)
 
 DdzGame* game_new(unsigned seed)
 {
-    DdzGame* g = (DdzGame*)std::calloc(1, sizeof(DdzGame));
+    DdzGame* g = (DdzGame*)calloc(1, sizeof(DdzGame));
     if (!g) return NULL;
     g->rng = seed ? seed : 2463534242u;
     g->phase = DDZ_PHASE_WAITING;
@@ -125,7 +125,7 @@ DdzGame* game_new(unsigned seed)
 
 void game_free(DdzGame* g)
 {
-    std::free(g);
+    free(g);
 }
 
 void game_set_first_bidder(DdzGame* g, int seat)
@@ -310,15 +310,15 @@ int game_play(DdzGame* g, int seat, const int* cards, int n, DdzOutbox* out)
     g->n[seat] = ddz_remove_cards(g->hand[seat], g->n[seat], cards, n);
     ddz_sort_cards(g->hand[seat], g->n[seat]);
 
-    std::memcpy(sorted, cards, sizeof(int) * (size_t)n);
+    memcpy(sorted, cards, sizeof(int) * (size_t)n);
     ddz_sort_cards(sorted, n);
 
-    m = std::snprintf(buf, sizeof(buf), "PLAYED %d %d %d %d",
+    m = snprintf(buf, sizeof(buf), "PLAYED %d %d %d %d",
                       seat, c.type, c.main, c.len);
     for (i = 0; i < n; ++i) {
         int w;
         if (m >= (int)sizeof(buf) - 1) break;
-        w = std::snprintf(buf + m, sizeof(buf) - (size_t)m, " %d", sorted[i]);
+        w = snprintf(buf + m, sizeof(buf) - (size_t)m, " %d", sorted[i]);
         if (w < 0) break;
         m += w;
     }
@@ -410,7 +410,7 @@ void game_bot_view(const DdzGame* g, int seat, DdzBotView* view)
 {
     int i;
     if (!g || !view) return;
-    std::memset(view, 0, sizeof(*view));
+    memset(view, 0, sizeof(*view));
     view->seat = seat;
     view->hand_n = g->n[seat];
     for (i = 0; i < view->hand_n && i < DDZ_MAX_HAND; ++i) {

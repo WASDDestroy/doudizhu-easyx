@@ -6,9 +6,9 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define IN_BUF_SIZE  4096
 #define OUT_BUF_SIZE 16384
@@ -33,7 +33,7 @@ static WSADATA     g_wsa;
 static void set_err(const char* what)
 {
     int e = WSAGetLastError();
-    std::snprintf(g_err, sizeof(g_err), "%s (wsa=%d)", what, e);
+    snprintf(g_err, sizeof(g_err), "%s (wsa=%d)", what, e);
 }
 
 const char* net_last_error(void)
@@ -77,7 +77,7 @@ NetListener* net_listen(int port)
 
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof(yes));
 
-    std::memset(&addr, 0, sizeof(addr));
+    memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons((u_short)port);
@@ -98,7 +98,7 @@ NetListener* net_listen(int port)
         ioctlsocket(s, FIONBIO, &nb);
     }
 
-    l = (NetListener*)std::calloc(1, sizeof(NetListener));
+    l = (NetListener*)calloc(1, sizeof(NetListener));
     if (!l) { closesocket(s); return NULL; }
     l->s = s;
     return l;
@@ -108,7 +108,7 @@ void net_listener_free(NetListener* l)
 {
     if (!l) return;
     closesocket(l->s);
-    std::free(l);
+    free(l);
 }
 
 intptr_t net_listener_handle(NetListener* l)
@@ -132,7 +132,7 @@ NetConn* net_accept(NetListener* l)
         setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
     }
 
-    nc = (NetConn*)std::calloc(1, sizeof(NetConn));
+    nc = (NetConn*)calloc(1, sizeof(NetConn));
     if (!nc) { closesocket(c); return NULL; }
     nc->s = c;
     return nc;
@@ -147,10 +147,10 @@ NetConn* net_connect(const char* host, int port)
     char portstr[16];
     NetConn* nc;
 
-    std::memset(&hints, 0, sizeof(hints));
+    memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
-    std::snprintf(portstr, sizeof(portstr), "%d", port);
+    snprintf(portstr, sizeof(portstr), "%d", port);
 
     if (getaddrinfo(host, portstr, &hints, &res) != 0 || !res) {
         set_err("getaddrinfo");
@@ -179,7 +179,7 @@ NetConn* net_connect(const char* host, int port)
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
     }
 
-    nc = (NetConn*)std::calloc(1, sizeof(NetConn));
+    nc = (NetConn*)calloc(1, sizeof(NetConn));
     if (!nc) { closesocket(s); return NULL; }
     nc->s = s;
     return nc;
@@ -196,15 +196,15 @@ int net_recv_line(NetConn* c, char* buf, int cap)
     if (!c || c->dead) return -1;
 
     for (;;) {
-        char* nl = (char*)std::memchr(c->in, '\n', (size_t)c->in_len);
+        char* nl = (char*)memchr(c->in, '\n', (size_t)c->in_len);
         if (nl) {
             int linelen = (int)(nl - c->in);
             int n = linelen;
             if (n > 0 && c->in[n - 1] == '\r') --n;
             if (n >= cap) return -3;
-            std::memcpy(buf, c->in, (size_t)n);
+            memcpy(buf, c->in, (size_t)n);
             buf[n] = '\0';
-            std::memmove(c->in, c->in + linelen + 1, (size_t)(c->in_len - linelen - 1));
+            memmove(c->in, c->in + linelen + 1, (size_t)(c->in_len - linelen - 1));
             c->in_len -= linelen + 1;
             return n;
         }
@@ -230,7 +230,7 @@ int net_send_pending(NetConn* c)
     while (c->out_len > 0) {
         int r = send(c->s, c->out, c->out_len, 0);
         if (r > 0) {
-            std::memmove(c->out, c->out + r, (size_t)(c->out_len - r));
+            memmove(c->out, c->out + r, (size_t)(c->out_len - r));
             c->out_len -= r;
             continue;
         }
@@ -253,10 +253,10 @@ int net_send_line(NetConn* c, const char* s)
     int n;
     if (!c || c->dead) return -1;
 
-    n = (int)std::strlen(s);
+    n = (int)strlen(s);
     if (c->out_len + n + 1 > OUT_BUF_SIZE) return -1;
 
-    std::memcpy(c->out + c->out_len, s, (size_t)n);
+    memcpy(c->out + c->out_len, s, (size_t)n);
     c->out_len += n;
     c->out[c->out_len++] = '\n';
 
@@ -273,7 +273,7 @@ void net_close(NetConn* c)
     }
     c->s = INVALID_SOCKET;
     c->dead = 1;
-    std::free(c);
+    free(c);
 }
 
 /* --------------------------------------------------------------- misc */
@@ -288,7 +288,7 @@ int net_local_ip(char* buf, int cap)
 
     if (gethostname(host, (int)sizeof(host)) != 0) return -1;
 
-    std::memset(&hints, 0, sizeof(hints));
+    memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
 
@@ -300,7 +300,7 @@ int net_local_ip(char* buf, int cap)
             struct sockaddr_in* sin = (struct sockaddr_in*)p->ai_addr;
             unsigned char* a = (unsigned char*)&sin->sin_addr.s_addr;
             if (a[0] == 127) continue;
-            std::snprintf(buf, (size_t)cap, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+            snprintf(buf, (size_t)cap, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
             got = 1;
             break;
         }
@@ -308,7 +308,7 @@ int net_local_ip(char* buf, int cap)
     freeaddrinfo(res);
 
     if (!got) {
-        std::snprintf(buf, (size_t)cap, "127.0.0.1");
+        snprintf(buf, (size_t)cap, "127.0.0.1");
     }
     return 0;
 }

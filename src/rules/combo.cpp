@@ -6,8 +6,8 @@
  * ========================================================================== */
 #include "ddz_rules.h"
 
-#include <cstdlib>
-#include <cstring>
+#include <stdlib.h>
+#include <string.h>
 
 /* --------------------------------------------------------------- 小工具 */
 
@@ -51,7 +51,7 @@ int ddz_identify_combo(const int* cards, int n, DdzCombo* out)
     if (!cards || !out) return 0;
     if (n < 1 || n > DDZ_MAX_HAND) return 0;
 
-    std::memset(cnt, 0, sizeof(cnt));
+    memset(cnt, 0, sizeof(cnt));
 
     /* 合法性 + 去重检查（重复 id 视为非法：一副牌里不可能有两张一样的） */
     for (i = 0; i < n; ++i) {
@@ -322,7 +322,7 @@ int ddz_remove_cards(int* hand, int hand_n, const int* cards, int n)
 static void index_hand(const int* hand, int n, int byrank[15][4], int cnt[15])
 {
     int i;
-    std::memset(cnt, 0, sizeof(int) * 15);
+    memset(cnt, 0, sizeof(int) * 15);
     for (i = 0; i < n; ++i) {
         int r = rank_of(hand[i]);
         if (cnt[r] < 4) byrank[r][cnt[r]] = hand[i];

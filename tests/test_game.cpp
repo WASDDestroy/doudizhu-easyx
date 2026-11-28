@@ -5,9 +5,9 @@
  *    1. 错误码是否按 docs/03-规则说明.md §4.1 的固定顺序返回；
  *    2. 任何被拒绝的动作是否**真的没有副作用**（手牌、轮次、倍数都不变）。
  * ========================================================================== */
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "game.h"
 
@@ -17,7 +17,7 @@ static int g_fail = 0;
 static void check(int cond, const char* what)
 {
     if (cond) ++g_pass;
-    else { ++g_fail; std::printf("  FAIL: %s\n", what); }
+    else { ++g_fail; printf("  FAIL: %s\n", what); }
 }
 
 static int hand_of(DdzGame* g, int seat, int* out)
@@ -59,18 +59,18 @@ static int find_pair(const int* h, int n, int* a, int* b)
 
 int main(void)
 {
-    DdzOutbox* out = (DdzOutbox*)std::calloc(1, sizeof(DdzOutbox));
+    DdzOutbox* out = (DdzOutbox*)calloc(1, sizeof(DdzOutbox));
     DdzGame*   g;
     int i, rc;
 
-    if (!out) { std::printf("oom\n"); return 1; }
+    if (!out) { printf("oom\n"); return 1; }
 
     g = game_new(20240101u);
     check(g != NULL, "game_new");
     if (!g) return 1;
 
     /* ---------------- 开局 ---------------- */
-    std::printf("[bidding]\n");
+    printf("[bidding]\n");
     game_set_first_bidder(g, 0);
     game_start(g, out);
     check(game_phase(g) == DDZ_PHASE_BIDDING, "phase is BIDDING");
@@ -97,7 +97,7 @@ int main(void)
     check(game_turn(g) == 2, "landlord leads");
 
     /* ---------------- 出牌校验 ---------------- */
-    std::printf("[playing]\n");
+    printf("[playing]\n");
     /* 首出不能 PASS */
     outbox_reset(out);
     check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "leader cannot pass");
@@ -166,14 +166,14 @@ int main(void)
         char buf[DDZ_LINE_MAX];
         int found = 0;
         for (i = 0; i < out->n; ++i) {
-            if (std::strncmp(out->line[i], "TURN 2 1 ", 9) == 0) found = 1;
+            if (strncmp(out->line[i], "TURN 2 1 ", 9) == 0) found = 1;
         }
         check(found, "TURN with lead=1 was emitted after two passes");
         (void)buf;
     }
 
     /* ---------------- 叫分：全不叫应流局重发 ---------------- */
-    std::printf("[redeal]\n");
+    printf("[redeal]\n");
     game_start(g, out);
     game_set_first_bidder(g, 0);
     game_abort(g);
@@ -192,7 +192,7 @@ int main(void)
     }
 
     /* ---------------- 通用合法性：解出来的一手必须能打 ---------------- */
-    std::printf("[sanity]\n");
+    printf("[sanity]\n");
     game_set_first_bidder(g, -1);
     {
         int j;
@@ -238,8 +238,8 @@ int main(void)
     }
 
     game_free(g);
-    std::free(out);
+    free(out);
 
-    std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

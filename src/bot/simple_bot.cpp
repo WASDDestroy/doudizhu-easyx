@@ -6,12 +6,12 @@
  * ========================================================================== */
 #include "ddz_bot.h"
 
-#include <cstring>
+#include <string.h>
 
 static void count_ranks(const DdzBotView* v, int cnt[15])
 {
     int i;
-    std::memset(cnt, 0, sizeof(int) * 15);
+    memset(cnt, 0, sizeof(int) * 15);
     for (i = 0; i < v->hand_n; ++i) ++cnt[ddz_card_rank(v->hand[i])];
 }
 
