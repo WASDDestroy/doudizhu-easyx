@@ -284,6 +284,34 @@ int page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
     return start_local_server_and_connect(pg, app, mask, app->lan.port, 0, 0, err_buf, err_cap);
 }
 
+static void format_connect_error_zh(const char* ip, int port, const char* raw_err,
+                                    wchar_t* out, int cap)
+{
+    wchar_t wip[64];
+    const char* raw = raw_err ? raw_err : "";
+    if (!out || cap <= 0) return;
+
+    ui_utf8_to_wide(ip ? ip : "", wip, 64);
+    if (strstr(raw, "timeout") != NULL || strstr(raw, "wsa=10060") != NULL) {
+        swprintf(out, cap, L"连接 %ls:%d 超时（服务器离线或不可达）",
+                 wip[0] ? wip : L"", port);
+    } else if (strstr(raw, "wsa=10061") != NULL) {
+        swprintf(out, cap, L"连接 %ls:%d 被拒绝（服务器未启动）",
+                 wip[0] ? wip : L"", port);
+    } else if (strstr(raw, "wsa=10051") != NULL || strstr(raw, "wsa=10065") != NULL) {
+        swprintf(out, cap, L"无法访问 %ls:%d（网络或主机不可达）",
+                 wip[0] ? wip : L"", port);
+    } else if (strstr(raw, "getaddrinfo") != NULL) {
+        swprintf(out, cap, L"无法解析主机地址: %ls",
+                 wip[0] ? wip : L"");
+    } else {
+        wchar_t werr[96];
+        ui_utf8_to_wide(raw, werr, 96);
+        swprintf(out, cap, L"连接 %ls:%d 失败: %ls",
+                 wip[0] ? wip : L"", port, werr[0] ? werr : L"未知错误");
+    }
+}
+
 int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
 {
     page_game_stop(pg, app);
@@ -303,20 +331,100 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
         return 0;
     }
 
-    if (ddz_client_connect(app->client, app->lan.host_ip, app->lan.port, app->lan.nick) != 0) {
-        if (err_buf && err_cap > 0) {
-            wchar_t wip[64];
-            wchar_t werr[96];
-            ui_utf8_to_wide(app->lan.host_ip, wip, 64);
-            ui_utf8_to_wide(ddz_client_last_error(app->client), werr, 96);
-            swprintf(err_buf, err_cap, L"连接 %ls:%d 失败: %ls",
-                     wip[0] ? wip : L"", app->lan.port, werr);
-        }
+    if (ddz_client_connect_async(app->client, app->lan.host_ip, app->lan.port,
+                                 app->lan.nick, DDZ_CONNECT_TIMEOUT_MS) != 0) {
+        format_connect_error_zh(app->lan.host_ip, app->lan.port,
+                                ddz_client_last_error(app->client),
+                                err_buf, err_cap);
         page_game_stop(pg, app);
         return 0;
     }
+
+    pg->join_in_progress = 1;
+    pg->join_start_tick = GetTickCount();
+    pg->join_timeout_ms = DDZ_CONNECT_TIMEOUT_MS;
     sync_sound_button(pg, app);
     return 1;
+}
+
+static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e);
+
+JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
+{
+    DdzEvent ev[16];
+    int n, i;
+    int got_connected = 0;
+
+    if (!pg || !app || !app->client) {
+        if (err_buf && err_cap > 0) {
+            wcsncpy(err_buf, L"连接已取消", err_cap - 1);
+            err_buf[err_cap - 1] = L'\0';
+        }
+        if (pg) pg->join_in_progress = 0;
+        return JOIN_POLL_FAILED;
+    }
+
+    n = ddz_client_poll(app->client, ev, 16);
+    if (n < 0) {
+        format_connect_error_zh(app->lan.host_ip, app->lan.port,
+                                ddz_client_last_error(app->client),
+                                err_buf, err_cap);
+        sound_play(SND_ERROR);
+        page_game_stop(pg, app);
+        return JOIN_POLL_FAILED;
+    }
+
+    for (i = 0; i < n; ++i) {
+        if (!got_connected) {
+            if (ev[i].type == DDZ_EV_ERROR) {
+                if (err_buf && err_cap > 0) {
+                    wchar_t wip[64];
+                    ui_utf8_to_wide(app->lan.host_ip, wip, 64);
+                    swprintf(err_buf, err_cap, L"加入 %ls:%d 失败: %ls",
+                             wip[0] ? wip : L"", app->lan.port,
+                             err_code_to_zh(ev[i].value));
+                }
+                sound_play(SND_ERROR);
+                page_game_stop(pg, app);
+                return JOIN_POLL_FAILED;
+            }
+            if (ev[i].type == DDZ_EV_DISCONNECTED) {
+                const char* raw = ev[i].text[0]
+                                ? ev[i].text
+                                : ddz_client_last_error(app->client);
+                format_connect_error_zh(app->lan.host_ip, app->lan.port,
+                                        raw, err_buf, err_cap);
+                sound_play(SND_ERROR);
+                page_game_stop(pg, app);
+                return JOIN_POLL_FAILED;
+            }
+        }
+        handle_ddz_event(pg, app, &ev[i]);
+        if (ev[i].type == DDZ_EV_CONNECTED) {
+            got_connected = 1;
+        }
+    }
+
+    if (got_connected) {
+        pg->join_in_progress = 0;
+        sync_sound_button(pg, app);
+        return JOIN_POLL_SUCCESS;
+    }
+
+    if (!ddz_client_connecting(app->client) &&
+        (int)(GetTickCount() - pg->join_start_tick) >= pg->join_timeout_ms + 1500) {
+        if (err_buf && err_cap > 0) {
+            wchar_t wip[64];
+            ui_utf8_to_wide(app->lan.host_ip, wip, 64);
+            swprintf(err_buf, err_cap, L"连接 %ls:%d 超时（服务器无响应）",
+                     wip[0] ? wip : L"", app->lan.port);
+        }
+        sound_play(SND_ERROR);
+        page_game_stop(pg, app);
+        return JOIN_POLL_FAILED;
+    }
+
+    return JOIN_POLL_PENDING;
 }
 
 void page_game_stop(PageGame* pg, AppState* app)
@@ -334,6 +442,7 @@ void page_game_stop(PageGame* pg, AppState* app)
         app->is_hosting_lan = 0;
     }
     if (pg) {
+        pg->join_in_progress = 0;
         widget_timer_stop(&pg->timer);
     }
 }

@@ -13,7 +13,8 @@ typedef enum {
     MENU_ACT_JOIN_LAN     = 3,
     MENU_ACT_GO_SETTINGS  = 4,
     MENU_ACT_GO_CREDITS   = 5,
-    MENU_ACT_EXIT         = 6
+    MENU_ACT_EXIT         = 6,
+    MENU_ACT_CANCEL_JOIN  = 7
 } MenuAction;
 
 typedef struct {
@@ -51,6 +52,9 @@ typedef struct {
     int            scan_last_click_idx;
     wchar_t        lan_error[128];
     char           local_ip[64];
+    int            join_pending;
+    DWORD          join_start_tick;
+    int            join_timeout_ms;
 
     /* Optional external hero image flag */
     int            has_hero_img;
@@ -62,6 +66,7 @@ typedef struct {
 void       page_menu_init(PageMenu* pm, AppState* app);
 void       page_menu_layout(PageMenu* pm, int win_w, int win_h);
 void       page_menu_set_error(PageMenu* pm, const wchar_t* err_msg);
+void       page_menu_set_joining(PageMenu* pm, int joining, int timeout_ms);
 void       page_menu_update(PageMenu* pm, AppState* app);
 void       page_menu_stop_scan(PageMenu* pm);
 void       page_menu_cleanup(PageMenu* pm);

@@ -67,6 +67,8 @@ typedef struct {
 
 /* --------------------------------------------------------------- 生命周期 */
 
+#define DDZ_CONNECT_TIMEOUT_MS 5000
+
 DdzClient*  ddz_client_new(void);
 void        ddz_client_free(DdzClient* c);
 
@@ -74,6 +76,13 @@ void        ddz_client_free(DdzClient* c);
    入座结果通过 EV_CONNECTED / EV_ERROR 异步到达。 */
 int         ddz_client_connect(DdzClient* c, const char* host, int port,
                                const char* nick);
+
+/* 非阻塞异步连接并发 JOIN（timeout_ms <= 0 时使用 DDZ_CONNECT_TIMEOUT_MS）。
+   返回 0 表示已启动后台连接线程；入座通过 EV_CONNECTED 到达，
+   连接失败/超时通过 EV_DISCONNECTED 到达，可通过 ddz_client_close 取消。 */
+int         ddz_client_connect_async(DdzClient* c, const char* host, int port,
+                                     const char* nick, int timeout_ms);
+int         ddz_client_connecting(DdzClient* c);
 
 void        ddz_client_close(DdzClient* c);
 

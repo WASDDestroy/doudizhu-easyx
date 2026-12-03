@@ -42,7 +42,10 @@ NetConn*     net_accept(NetListener*);        /* 非阻塞，无连接返回 NUL
 
 NetConn*     net_connect(const char* host, int port);
 NetConn*     net_connect_begin(const char* ipv4, int port);
+NetConn*     net_connect_begin_host(const char* host, int port,
+                                    char* err_buf, int err_cap);
 int          net_connect_check(NetConn* c);
+int          net_connect_check_err(NetConn* c, int* wsa_err_out);
 intptr_t     net_handle(NetConn*);
 
 int          net_recv_line(NetConn* c, char* buf, int cap);

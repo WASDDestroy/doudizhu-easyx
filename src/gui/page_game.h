@@ -14,6 +14,12 @@ typedef enum {
     GAME_ACT_BACK_MENU = 1
 } GameAction;
 
+typedef enum {
+    JOIN_POLL_PENDING = 0,
+    JOIN_POLL_SUCCESS = 1,
+    JOIN_POLL_FAILED  = -1
+} JoinPollResult;
+
 typedef struct {
     int    active;
     int    count;
@@ -62,6 +68,9 @@ typedef struct {
     int          round_over;
     int          win_side;
     int          win_seat;
+    int          join_in_progress;
+    DWORD        join_start_tick;
+    int          join_timeout_ms;
 
     int          has_landlord_cards;
     int          landlord_cards[3];
@@ -91,6 +100,7 @@ void       page_game_layout(PageGame* pg, int win_w, int win_h);
 int        page_game_start_single(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
 int        page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
 int        page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
+JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
 void       page_game_stop(PageGame* pg, AppState* app);
 
 void       page_game_update(PageGame* pg, AppState* app);

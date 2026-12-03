@@ -38,6 +38,7 @@ set "SHARED_SRC=src\client\client.cpp src\client\lan_scan.cpp src\net\tcp.cpp sr
 set "TEST_SRC=tests\test_combo.cpp"
 set "TEST_GAME_SRC=tests\test_game.cpp"
 set "TEST_LAN_SRC=tests\test_lan_scan.cpp"
+set "TEST_ASYNC_SRC=tests\test_async_connect.cpp"
 
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=all"
@@ -97,6 +98,11 @@ echo [build] test_lan_scan.exe
 "%CXX%" %BASE% %INC% -mconsole -o build\test_lan_scan.exe %TEST_LAN_SRC% src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp %SHARED_SRC% %NET%
 if errorlevel 1 exit /b 1
 build\test_lan_scan.exe
+if errorlevel 1 exit /b 1
+echo [build] test_async_connect.exe
+"%CXX%" %BASE% %INC% -mconsole -o build\test_async_connect.exe %TEST_ASYNC_SRC% src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp %SHARED_SRC% %NET%
+if errorlevel 1 exit /b 1
+build\test_async_connect.exe
 exit /b %errorlevel%
 
 :do_server

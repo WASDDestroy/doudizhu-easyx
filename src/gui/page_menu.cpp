@@ -40,6 +40,40 @@ static void refresh_lan_labels(PageMenu* pm, const AppState* app)
     widget_button_set_label(&pm->btn_bot_cycle, wbuf);
 }
 
+static void sync_join_controls(PageMenu* pm)
+{
+    int lock;
+    if (!pm) return;
+    lock = pm->join_pending ? 1 : 0;
+
+    pm->btn_edit_nick.enabled = !lock;
+    pm->btn_bot_cycle.enabled = !lock;
+    pm->btn_host_port.enabled = !lock;
+    pm->btn_host_start.enabled = !lock;
+    pm->btn_join_ip.enabled = !lock;
+    pm->btn_join_port.enabled = !lock;
+    pm->btn_lan_scan.enabled = !lock;
+    pm->btn_lan_close.enabled = 1;
+    pm->btn_join_start.enabled = 1;
+
+    if (lock) {
+        wchar_t wbuf[64];
+        int elapsed = (int)(GetTickCount() - pm->join_start_tick);
+        int rem_s = (pm->join_timeout_ms - elapsed + 999) / 1000;
+        if (rem_s < 0) rem_s = 0;
+        pm->btn_join_start.primary = 0;
+        if (rem_s > 0) {
+            swprintf(wbuf, 64, L"取消连接 (%ds)", rem_s);
+        } else {
+            wcscpy(wbuf, L"取消连接");
+        }
+        widget_button_set_label(&pm->btn_join_start, wbuf);
+    } else {
+        pm->btn_join_start.primary = 1;
+        widget_button_set_label(&pm->btn_join_start, L"连接并加入房间");
+    }
+}
+
 static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
 {
     int pad = 28;
@@ -100,6 +134,7 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
                            ui_rect_make(rx + 18, card_top + card_h - 60, inner_w, 46),
                            L"连接并加入房间", 1);
     }
+    sync_join_controls(pm);
 }
 
 static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
@@ -370,7 +405,16 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     widget_button_draw(&pm->btn_join_start);
 
     err_r = ui_rect_make(r->x + pad, r->y + r->h - 46, r->w - pad * 2, 30);
-    if (pm->lan_error[0] != L'\0') {
+    if (pm->join_pending) {
+        int elapsed = (int)(GetTickCount() - pm->join_start_tick);
+        int rem_s = (pm->join_timeout_ms - elapsed + 999) / 1000;
+        if (rem_s < 0) rem_s = 0;
+        ui_utf8_to_wide(app->lan.host_ip, wip, 64);
+        swprintf(wbuf, 128, L"正在连接 %ls:%d... (剩余 %ds，点击取消可中止)",
+                 wip[0] ? wip : L"", app->lan.port, rem_s);
+        ui_draw_text_rect(&err_r, wbuf, UI_COL_ACCENT, 16, 1,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    } else if (pm->lan_error[0] != L'\0') {
         ui_draw_text_rect(&err_r, pm->lan_error, UI_COL_DANGER, 16, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     } else {
@@ -451,6 +495,9 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         page_menu_stop_scan(pm);
         pm->show_lan_panel = 0;
         pm->lan_error[0] = L'\0';
+        if (pm->join_pending) {
+            pm->pending_action = MENU_ACT_CANCEL_JOIN;
+        }
         return;
     }
     if (widget_button_handle(&pm->btn_edit_nick, msg)) {
@@ -508,7 +555,7 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         return;
     }
     if (widget_button_handle(&pm->btn_join_start, msg)) {
-        pm->pending_action = MENU_ACT_JOIN_LAN;
+        pm->pending_action = pm->join_pending ? MENU_ACT_CANCEL_JOIN : MENU_ACT_JOIN_LAN;
         return;
     }
 
@@ -524,7 +571,7 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
             if (pm->scan_scroll < 0) pm->scan_scroll = 0;
             if (pm->scan_scroll > max_scroll) pm->scan_scroll = max_scroll;
         }
-    } else if (msg->message == WM_LBUTTONDOWN) {
+    } else if (msg->message == WM_LBUTTONDOWN && !pm->join_pending) {
         int idx = scan_row_at(pm, msg->x, msg->y);
         if (idx >= 0 && idx < pm->scan_room_count) {
             DWORD now = GetTickCount();
@@ -613,6 +660,21 @@ void page_menu_set_error(PageMenu* pm, const wchar_t* err_msg)
     }
 }
 
+void page_menu_set_joining(PageMenu* pm, int joining, int timeout_ms)
+{
+    if (!pm) return;
+    pm->join_pending = joining ? 1 : 0;
+    if (pm->join_pending) {
+        pm->join_start_tick = GetTickCount();
+        pm->join_timeout_ms = (timeout_ms > 0) ? timeout_ms : DDZ_CONNECT_TIMEOUT_MS;
+        page_menu_set_error(pm, L"");
+    } else {
+        pm->join_start_tick = 0;
+        pm->join_timeout_ms = 0;
+    }
+    sync_join_controls(pm);
+}
+
 void page_menu_stop_scan(PageMenu* pm)
 {
     if (!pm) return;
@@ -640,7 +702,11 @@ void page_menu_update(PageMenu* pm, AppState* app)
     int max_scroll;
     (void)app;
 
-    if (!pm || !pm->scanner) return;
+    if (!pm) return;
+    if (pm->join_pending) {
+        sync_join_controls(pm);
+    }
+    if (!pm->scanner) return;
     running = ddz_lan_scanner_running(pm->scanner);
     if (!pm->scan_running && !running) return;
 
@@ -689,6 +755,12 @@ MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg)
             page_menu_set_error(pm, L"");
             return MENU_ACT_START_SINGLE;
         case ID_MENU_LAN:
+            if (pm->join_pending) {
+                pm->show_lan_panel = 0;
+                page_menu_stop_scan(pm);
+                page_menu_set_error(pm, L"");
+                return MENU_ACT_CANCEL_JOIN;
+            }
             pm->show_lan_panel = !pm->show_lan_panel;
             if (!pm->show_lan_panel) {
                 page_menu_stop_scan(pm);

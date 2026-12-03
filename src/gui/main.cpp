@@ -34,7 +34,13 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
         if (act != MENU_ACT_NONE) {
             page_menu_stop_scan(&ctx->menu);
         }
-        if (act == MENU_ACT_START_SINGLE) {
+        if (act != MENU_ACT_NONE && act != MENU_ACT_JOIN_LAN && ctx->menu.join_pending) {
+            page_game_stop(&ctx->game, &ctx->app);
+            page_menu_set_joining(&ctx->menu, 0, 0);
+        }
+        if (act == MENU_ACT_CANCEL_JOIN) {
+            page_menu_set_error(&ctx->menu, L"");
+        } else if (act == MENU_ACT_START_SINGLE) {
             if (page_game_start_single(&ctx->game, &ctx->app, err, 128)) {
                 ctx->app.current_page = PAGE_GAME;
             } else {
@@ -47,10 +53,12 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
                 page_menu_set_error(&ctx->menu, err);
             }
         } else if (act == MENU_ACT_JOIN_LAN) {
-            if (page_game_start_join(&ctx->game, &ctx->app, err, 128)) {
-                ctx->app.current_page = PAGE_GAME;
-            } else {
-                page_menu_set_error(&ctx->menu, err);
+            if (!ctx->menu.join_pending) {
+                if (page_game_start_join(&ctx->game, &ctx->app, err, 128)) {
+                    page_menu_set_joining(&ctx->menu, 1, DDZ_CONNECT_TIMEOUT_MS);
+                } else {
+                    page_menu_set_error(&ctx->menu, err);
+                }
             }
         } else if (act == MENU_ACT_GO_SETTINGS) {
             page_settings_sync(&ctx->settings, &ctx->app);
@@ -143,6 +151,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         if (ctx.app.current_page == PAGE_MENU) {
             page_menu_update(&ctx.menu, &ctx.app);
+            if (ctx.menu.join_pending) {
+                wchar_t err[128] = L"";
+                JoinPollResult jr = page_game_poll_join(&ctx.game, &ctx.app, err, 128);
+                if (jr == JOIN_POLL_SUCCESS) {
+                    page_menu_set_joining(&ctx.menu, 0, 0);
+                    ctx.app.current_page = PAGE_GAME;
+                } else if (jr == JOIN_POLL_FAILED) {
+                    page_menu_set_joining(&ctx.menu, 0, 0);
+                    page_menu_set_error(&ctx.menu, err);
+                }
+            }
         } else if (ctx.app.current_page == PAGE_GAME) {
             page_game_update(&ctx.game, &ctx.app);
         }

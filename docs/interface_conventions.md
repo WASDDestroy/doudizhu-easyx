@@ -151,6 +151,16 @@ void       ddz_client_free(DdzClient* c);
    host 传 "127.0.0.1" 或局域网 IP。 */
 int ddz_client_connect(DdzClient* c, const char* host, int port, const char* nick);
 
+/* 非阻塞异步连接并发送 JOIN（默认超时 DDZ_CONNECT_TIMEOUT_MS = 5000 ms，timeout_ms <= 0 使用默认值）。
+   DNS/TCP 握手与 JOIN 发送均在内部后台线程完成，不阻塞主线程 UI；
+   可通过 ddz_client_close() 立即取消正在进行的连接。
+   成功入座时通过 DDZ_EV_CONNECTED 通知；连接失败或超时通过 DDZ_EV_DISCONNECTED 通知，
+   具体原因可通过 ddz_client_last_error() 获取。 */
+#define DDZ_CONNECT_TIMEOUT_MS 5000
+int ddz_client_connect_async(DdzClient* c, const char* host, int port,
+                             const char* nick, int timeout_ms);
+int ddz_client_connecting(DdzClient* c);
+
 /* 主动断开（会关 socket 并停内部收包线程）。 */
 void ddz_client_close(DdzClient* c);
 

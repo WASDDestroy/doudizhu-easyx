@@ -187,15 +187,58 @@ NetConn* net_connect(const char* host, int port)
     return nc;
 }
 
-NetConn* net_connect_begin(const char* ipv4, int port)
+static void write_err_buf(char* err_buf, int err_cap, const char* what, int wsa)
+{
+    if (!err_buf || err_cap <= 0) return;
+    if (wsa != 0) {
+        snprintf(err_buf, (size_t)err_cap, "%s (wsa=%d)", what, wsa);
+    } else {
+        snprintf(err_buf, (size_t)err_cap, "%s", what);
+    }
+}
+
+static NetConn* begin_connect_sin(const struct sockaddr_in* sin,
+                                  char* err_buf, int err_cap)
 {
     SOCKET s;
-    unsigned long addr_val;
-    struct sockaddr_in sin;
     u_long nb = 1;
     int nodelay = 1;
     int rc;
     NetConn* nc;
+
+    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) {
+        write_err_buf(err_buf, err_cap, "socket", WSAGetLastError());
+        return NULL;
+    }
+
+    ioctlsocket(s, FIONBIO, &nb);
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
+
+    rc = connect(s, (const struct sockaddr*)sin, sizeof(*sin));
+    if (rc == SOCKET_ERROR) {
+        int e = WSAGetLastError();
+        if (e != WSAEWOULDBLOCK && e != WSAEALREADY && e != WSAEINVAL) {
+            write_err_buf(err_buf, err_cap, "connect", e);
+            closesocket(s);
+            return NULL;
+        }
+    }
+
+    nc = (NetConn*)calloc(1, sizeof(NetConn));
+    if (!nc) {
+        write_err_buf(err_buf, err_cap, "out of memory", 0);
+        closesocket(s);
+        return NULL;
+    }
+    nc->s = s;
+    return nc;
+}
+
+NetConn* net_connect_begin(const char* ipv4, int port)
+{
+    unsigned long addr_val;
+    struct sockaddr_in sin;
 
     if (!ipv4 || !*ipv4 || port <= 0 || port > 65535) return NULL;
     addr_val = inet_addr(ipv4);
@@ -204,46 +247,82 @@ NetConn* net_connect_begin(const char* ipv4, int port)
         return NULL;
     }
 
-    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) {
-        set_err("socket");
-        return NULL;
-    }
-
-    ioctlsocket(s, FIONBIO, &nb);
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
-
     memset(&sin, 0, sizeof(sin));
     sin.sin_family = AF_INET;
     sin.sin_addr.s_addr = addr_val;
     sin.sin_port = htons((u_short)port);
-
-    rc = connect(s, (struct sockaddr*)&sin, sizeof(sin));
-    if (rc == SOCKET_ERROR) {
-        int e = WSAGetLastError();
-        if (e != WSAEWOULDBLOCK && e != WSAEALREADY && e != WSAEINVAL) {
-            set_err("connect");
-            closesocket(s);
-            return NULL;
-        }
-    }
-
-    nc = (NetConn*)calloc(1, sizeof(NetConn));
-    if (!nc) { closesocket(s); return NULL; }
-    nc->s = s;
-    return nc;
+    return begin_connect_sin(&sin, g_err, (int)sizeof(g_err));
 }
 
-int net_connect_check(NetConn* c)
+NetConn* net_connect_begin_host(const char* host, int port,
+                                char* err_buf, int err_cap)
+{
+    unsigned long addr_val;
+    struct sockaddr_in sin;
+
+    if (err_buf && err_cap > 0) err_buf[0] = '\0';
+    if (!host || !*host || port <= 0 || port > 65535) {
+        write_err_buf(err_buf, err_cap, "invalid address", 0);
+        return NULL;
+    }
+
+    memset(&sin, 0, sizeof(sin));
+    if (strcmp(host, "localhost") == 0) {
+        addr_val = inet_addr("127.0.0.1");
+    } else {
+        addr_val = inet_addr(host);
+    }
+
+    if (addr_val != INADDR_NONE || strcmp(host, "255.255.255.255") == 0) {
+        sin.sin_family = AF_INET;
+        sin.sin_addr.s_addr = addr_val;
+        sin.sin_port = htons((u_short)port);
+    } else {
+        struct addrinfo hints, *res = NULL;
+        char portstr[16];
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        snprintf(portstr, sizeof(portstr), "%d", port);
+
+        if (getaddrinfo(host, portstr, &hints, &res) != 0 || !res) {
+            write_err_buf(err_buf, err_cap, "getaddrinfo", WSAGetLastError());
+            return NULL;
+        }
+        if (res->ai_addrlen < sizeof(sin)) {
+            freeaddrinfo(res);
+            write_err_buf(err_buf, err_cap, "getaddrinfo", 0);
+            return NULL;
+        }
+        memcpy(&sin, res->ai_addr, sizeof(sin));
+        freeaddrinfo(res);
+    }
+
+    return begin_connect_sin(&sin, err_buf, err_cap);
+}
+
+int net_connect_check_err(NetConn* c, int* wsa_err_out)
 {
     int err = 0;
     socklen_t len = (socklen_t)sizeof(err);
+    if (wsa_err_out) *wsa_err_out = 0;
     if (!c || c->dead) return -1;
-    if (getsockopt(c->s, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0 || err != 0) {
+    if (getsockopt(c->s, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0) {
+        if (wsa_err_out) *wsa_err_out = WSAGetLastError();
+        c->dead = 1;
+        return -1;
+    }
+    if (err != 0) {
+        if (wsa_err_out) *wsa_err_out = err;
         c->dead = 1;
         return -1;
     }
     return 1;
+}
+
+int net_connect_check(NetConn* c)
+{
+    return net_connect_check_err(c, NULL);
 }
 
 intptr_t net_handle(NetConn* c)
