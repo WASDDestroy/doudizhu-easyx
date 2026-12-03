@@ -13,6 +13,7 @@ typedef struct {
     int     is_turn;
     int     card_count;
     int     show_count;
+    int     no_low_warn;
     int     avatar_seed;
 } WidgetAvatar;
 

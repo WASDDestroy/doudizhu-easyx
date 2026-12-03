@@ -13,6 +13,14 @@
 #define PLAY_ANIM_STAGGER_MAX  70
 #define PLAY_ANIM_HOLD_CLEARED 140
 
+#define DEAL_ANIM_STEP_MS      18
+#define DEAL_ANIM_FLIGHT_MS    200
+#define DEAL_ANIM_SFX_MS       320
+#define DEAL_DECK_CARD_W       60
+#define DEAL_DECK_CARD_H       86
+#define DEAL_OPP_CARD_W        38
+#define DEAL_OPP_CARD_H        54
+
 static int anim_round_f(float v)
 {
     return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
@@ -30,6 +38,212 @@ static void cancel_all_play_anims(PageGame* pg)
     if (!pg) return;
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         pg->seat_play_anim[i].active = 0;
+    }
+}
+
+static void cancel_deal_anim(PageGame* pg)
+{
+    if (!pg) return;
+    pg->deal_anim.active = 0;
+    pg->deal_anim.deferred_bid_turn = 0;
+    pg->btn_sort.enabled = 1;
+}
+
+static DWORD deal_anim_total_ms(const DealAnim* a)
+{
+    int total_cards;
+    if (!a || a->card_count <= 0) return 0;
+    total_cards = a->card_count * DDZ_NUM_SEATS;
+    return (DWORD)(total_cards - 1) * DEAL_ANIM_STEP_MS + DEAL_ANIM_FLIGHT_MS;
+}
+
+static void start_deal_anim(PageGame* pg)
+{
+    int n;
+    int deferred;
+    DWORD now;
+
+    if (!pg) return;
+    n = pg->hand.count;
+    if (n <= 0) return;
+    if (n > DDZ_MAX_HAND) n = DDZ_MAX_HAND;
+
+    deferred = pg->deal_anim.deferred_bid_turn;
+    now = GetTickCount();
+
+    pg->deal_anim.active = 1;
+    pg->deal_anim.card_count = n;
+    pg->deal_anim.start_tick = now;
+    pg->deal_anim.last_sfx_tick = now;
+    pg->deal_anim.deferred_bid_turn = deferred;
+
+    pg->btn_sort.enabled = 0;
+    widget_hand_clear_selection(&pg->hand);
+    widget_timer_stop(&pg->timer);
+    sound_play(SND_DEAL);
+}
+
+static int deal_anim_landed_count(const DealAnim* a, DWORD now, int slot)
+{
+    DWORD elapsed;
+    int landed = 0;
+    int r;
+
+    if (!a || !a->active || a->card_count <= 0) return 0;
+    elapsed = now - a->start_tick;
+
+    for (r = 0; r < a->card_count; ++r) {
+        DWORD k = (DWORD)(r * DDZ_NUM_SEATS + slot);
+        DWORD finish_ms = k * DEAL_ANIM_STEP_MS + DEAL_ANIM_FLIGHT_MS;
+        if (elapsed >= finish_ms) {
+            ++landed;
+        } else {
+            break;
+        }
+    }
+    return landed;
+}
+
+static void tick_deal_anim(PageGame* pg, const AppState* app)
+{
+    DWORD now;
+    DWORD elapsed;
+    DWORD total_ms;
+    DWORD launch_end;
+
+    if (!pg || !pg->deal_anim.active) return;
+
+    now = GetTickCount();
+    elapsed = now - pg->deal_anim.start_tick;
+    total_ms = deal_anim_total_ms(&pg->deal_anim);
+    launch_end = (pg->deal_anim.card_count > 0)
+               ? (DWORD)(pg->deal_anim.card_count * DDZ_NUM_SEATS - 1) * DEAL_ANIM_STEP_MS
+               : 0;
+
+    if (elapsed < launch_end &&
+        (DWORD)(now - pg->deal_anim.last_sfx_tick) >= DEAL_ANIM_SFX_MS) {
+        pg->deal_anim.last_sfx_tick = now;
+        sound_play(SND_DEAL);
+    }
+
+    if (elapsed >= total_ms) {
+        int deferred = pg->deal_anim.deferred_bid_turn;
+        cancel_deal_anim(pg);
+        if (deferred && app && app->client && !pg->round_over && !pg->disconnected &&
+            ddz_client_phase(app->client) == DDZ_PHASE_BIDDING) {
+            widget_timer_start(&pg->timer, 20);
+            if (ddz_client_turn(app->client) == ddz_client_my_seat(app->client)) {
+                sound_play(SND_TURN);
+            }
+        }
+    }
+}
+
+static void draw_deal_anim(const PageGame* pg, DWORD now)
+{
+    int count;
+    int total_cards;
+    DWORD elapsed;
+    int deck_w = DEAL_DECK_CARD_W;
+    int deck_h = DEAL_DECK_CARD_H;
+    int deck_x;
+    int deck_y;
+    int launched;
+    int remaining;
+    int k;
+
+    if (!pg || !pg->deal_anim.active || pg->deal_anim.card_count <= 0) return;
+
+    count = pg->deal_anim.card_count;
+    total_cards = count * DDZ_NUM_SEATS;
+    elapsed = now - pg->deal_anim.start_tick;
+
+    deck_x = pg->gs.win_w / 2 - deck_w / 2;
+    deck_y = pg->gs.win_h / 2 - 44 - deck_h / 2;
+
+    launched = (int)(elapsed / DEAL_ANIM_STEP_MS) + 1;
+    if (launched > total_cards) launched = total_cards;
+    remaining = total_cards - launched;
+
+    if (remaining > 0) {
+        int layers = (remaining + 6) / 7;
+        int layer;
+
+        setfillcolor(RGB(14, 54, 34));
+        setlinecolor(RGB(14, 54, 34));
+        setlinestyle(PS_SOLID, 1);
+        fillroundrect(deck_x + 4, deck_y + 6,
+                      deck_x + deck_w + 4, deck_y + deck_h + 6, 7, 7);
+
+        for (layer = 0; layer < layers; ++layer) {
+            widget_card_draw(-1, deck_x - layer, deck_y - layer * 2,
+                             deck_w, deck_h, CARD_VIS_BACK);
+        }
+    }
+
+    for (k = 0; k < total_cards; ++k) {
+        DWORD delay = (DWORD)k * DEAL_ANIM_STEP_MS;
+        int round;
+        int slot;
+        int rem_at_launch;
+        int top_layer;
+        int src_x, src_y;
+        UiRect dst_r;
+        int card_id = -1;
+        int vis = CARD_VIS_BACK;
+        float arc_h = 24.0f;
+        float u, inv, ease, arc;
+        int cur_x, cur_y, cur_w, cur_h;
+
+        if (elapsed < delay || elapsed >= delay + DEAL_ANIM_FLIGHT_MS) {
+            continue;
+        }
+
+        round = k / DDZ_NUM_SEATS;
+        slot  = k % DDZ_NUM_SEATS;
+
+        rem_at_launch = total_cards - k;
+        top_layer = (rem_at_launch > 0) ? ((rem_at_launch + 6) / 7 - 1) : 0;
+        src_x = deck_x - top_layer;
+        src_y = deck_y - top_layer * 2;
+
+        if (slot == 0) {
+            if (round >= pg->hand.count ||
+                !widget_hand_get_slot_rect(&pg->hand, round, &dst_r)) {
+                continue;
+            }
+            card_id = pg->hand.cards[round];
+            vis = CARD_VIS_NORMAL;
+            arc_h = 24.0f;
+        } else if (slot == 1) {
+            UiRect ar = pg->gs.right_avatar_rect;
+            dst_r = ui_rect_make(ar.x + (ar.w - DEAL_OPP_CARD_W) / 2,
+                                 ar.y + (ar.h - DEAL_OPP_CARD_H) / 2,
+                                 DEAL_OPP_CARD_W, DEAL_OPP_CARD_H);
+            card_id = -1;
+            vis = CARD_VIS_BACK;
+            arc_h = 28.0f;
+        } else {
+            UiRect ar = pg->gs.left_avatar_rect;
+            dst_r = ui_rect_make(ar.x + (ar.w - DEAL_OPP_CARD_W) / 2,
+                                 ar.y + (ar.h - DEAL_OPP_CARD_H) / 2,
+                                 DEAL_OPP_CARD_W, DEAL_OPP_CARD_H);
+            card_id = -1;
+            vis = CARD_VIS_BACK;
+            arc_h = 28.0f;
+        }
+
+        u    = (float)(elapsed - delay) / (float)DEAL_ANIM_FLIGHT_MS;
+        inv  = 1.0f - u;
+        ease = 1.0f - inv * inv * inv;
+        arc  = 4.0f * u * (1.0f - u) * arc_h;
+
+        cur_x = anim_round_f((float)src_x + ((float)dst_r.x - (float)src_x) * ease);
+        cur_y = anim_round_f((float)src_y + ((float)dst_r.y - (float)src_y) * ease - arc);
+        cur_w = anim_round_f((float)deck_w + ((float)dst_r.w - (float)deck_w) * ease);
+        cur_h = anim_round_f((float)deck_h + ((float)dst_r.h - (float)deck_h) * ease);
+
+        widget_card_draw(card_id, cur_x, cur_y, cur_w, cur_h, vis);
     }
 }
 
@@ -107,6 +321,8 @@ static void reset_table_state(PageGame* pg)
         pg->seat_bid_score[i] = 0;
     }
     cancel_all_play_anims(pg);
+    cancel_deal_anim(pg);
+    pg->pending_deal_anim = 0;
     widget_hand_set_cards(&pg->hand, NULL, 0);
     widget_timer_stop(&pg->timer);
     pg->toast_msg[0] = L'\0';
@@ -448,6 +664,8 @@ void page_game_stop(PageGame* pg, AppState* app)
     }
     if (pg) {
         pg->join_in_progress = 0;
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         widget_timer_stop(&pg->timer);
     }
 }
@@ -492,6 +710,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_occupied[e->seat] = 0;
             pg->seat_names[e->seat][0] = L'\0';
         }
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         show_toast(pg, L"有玩家离开了房间");
         break;
 
@@ -511,13 +731,23 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_bid_score[i] = 0;
         }
         cancel_all_play_anims(pg);
+        cancel_deal_anim(pg);
+        widget_hand_set_cards(&pg->hand, NULL, 0);
+        pg->pending_deal_anim = 1;
         refresh_seat_names(pg, app->client);
-        sound_play(SND_DEAL);
         wcsncpy(pg->status_banner, L"牌局开始，进入叫地主阶段", 127);
         break;
 
     case DDZ_EV_HAND:
         widget_hand_set_cards(&pg->hand, e->cards, e->ncards);
+        if (pg->pending_deal_anim) {
+            pg->pending_deal_anim = 0;
+            if (pg->hand.count > 0) {
+                start_deal_anim(pg);
+            }
+        } else if (pg->deal_anim.active) {
+            cancel_deal_anim(pg);
+        }
         break;
 
     case DDZ_EV_BID_TURN:
@@ -525,9 +755,15 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 0;
         }
-        widget_timer_start(&pg->timer, 20);
+        if (pg->pending_deal_anim || pg->deal_anim.active) {
+            pg->deal_anim.deferred_bid_turn = 1;
+        } else {
+            widget_timer_start(&pg->timer, 20);
+        }
         if (e->seat == ddz_client_my_seat(app->client)) {
-            sound_play(SND_TURN);
+            if (!pg->pending_deal_anim && !pg->deal_anim.active) {
+                sound_play(SND_TURN);
+            }
             wcsncpy(pg->status_banner, L"轮到你叫地主", 127);
         } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             swprintf(pg->status_banner, 128, L"等待 %ls 叫分...",
@@ -545,6 +781,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         break;
 
     case DDZ_EV_LANDLORD:
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         sound_play(SND_LANDLORD);
         pg->has_landlord_cards = 1;
         for (i = 0; i < 3; ++i) {
@@ -571,11 +809,15 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_bid_score[i] = 0;
         }
         cancel_all_play_anims(pg);
-        sound_play(SND_DEAL);
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
+        widget_hand_set_cards(&pg->hand, NULL, 0);
         show_toast(pg, L"三家都不叫地主，重新发牌！");
         break;
 
     case DDZ_EV_TURN:
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         pg->turn_lead = e->lead;
         pg->last_play_seat = e->last_seat;
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
@@ -602,6 +844,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         break;
 
     case DDZ_EV_PLAYED:
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         start_seat_play_anim(pg, app, e->seat, e->cards, e->ncards, e->value);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 1;
@@ -632,6 +876,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         break;
 
     case DDZ_EV_OVER:
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         pg->round_over = 1;
         pg->ready_sent = 0;
         pg->btn_again.enabled = 1;
@@ -668,6 +914,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
 
     case DDZ_EV_DISCONNECTED:
         sound_play(SND_ERROR);
+        cancel_deal_anim(pg);
+        pg->pending_deal_anim = 0;
         pg->disconnected = 1;
         widget_timer_stop(&pg->timer);
         wcsncpy(pg->status_banner, L"连接已断开，请返回主菜单", 127);
@@ -689,6 +937,7 @@ void page_game_update(PageGame* pg, AppState* app)
     widget_timer_tick(&pg->timer);
     widget_hand_tick(&pg->hand);
     tick_play_anims(pg);
+    tick_deal_anim(pg, app);
 
     if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
         pg->toast_msg[0] = L'\0';
@@ -751,6 +1000,10 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         sound_play(SND_CLICK);
         page_game_stop(pg, app);
         return GAME_ACT_BACK_MENU;
+    }
+
+    if (pg->deal_anim.active) {
+        return GAME_ACT_NONE;
     }
 
     if (widget_button_handle(&pg->btn_sort, msg)) {
@@ -1127,9 +1380,19 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     int left_seat = 2;
     int base = 0;
     int mult = 1;
+    int dealing;
+    DWORD now;
+    int landed_self;
+    int landed_right;
+    int landed_left;
 
     if (!pg || !app) return;
     cli = app->client;
+    dealing = pg->deal_anim.active;
+    now = dealing ? GetTickCount() : 0;
+    landed_self = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 0) : pg->hand.count;
+    landed_right = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 1) : 0;
+    landed_left = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 2) : 0;
 
     if (cli) {
         int s = ddz_client_my_seat(cli);
@@ -1199,7 +1462,7 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     {
         UiRect br = pg->gs.center_banner_rect;
         ui_draw_panel_box(&br, RGB(18, 44, 32), RGB(68, 118, 88), 14);
-        ui_draw_text_rect(&br, pg->status_banner, UI_COL_TEXT, 18, 1,
+        ui_draw_text_rect(&br, dealing ? L"正在发牌..." : pg->status_banner, UI_COL_TEXT, 18, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
@@ -1211,60 +1474,84 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         fill_avatar_for_seat(&av_l, pg, cli, left_seat, phase, turn, landlord);
         fill_avatar_for_seat(&av_r, pg, cli, right_seat, phase, turn, landlord);
         fill_avatar_for_seat(&av_s, pg, cli, my_seat, phase, turn, landlord);
+        if (dealing) {
+            av_l.is_turn = 0;
+            av_r.is_turn = 0;
+            av_s.is_turn = 0;
+            av_l.show_count = 1;
+            av_l.no_low_warn = 1;
+            av_l.card_count = landed_left;
+            av_r.show_count = 1;
+            av_r.no_low_warn = 1;
+            av_r.card_count = landed_right;
+        }
         widget_avatar_draw(&av_l);
         widget_avatar_draw(&av_r);
         widget_avatar_draw(&av_s);
     }
 
     /* Played cards / pass / bid bubbles */
-    draw_played_zone(&pg->gs.left_played_rect,
-                     (pg->seat_play_anim[left_seat].active && pg->seat_action[left_seat] == 1)
-                         ? 0 : pg->seat_action[left_seat],
-                     pg->seat_played[left_seat], pg->seat_played_n[left_seat],
-                     pg->seat_bid_score[left_seat]);
-    draw_played_zone(&pg->gs.right_played_rect,
-                     (pg->seat_play_anim[right_seat].active && pg->seat_action[right_seat] == 1)
-                         ? 0 : pg->seat_action[right_seat],
-                     pg->seat_played[right_seat], pg->seat_played_n[right_seat],
-                     pg->seat_bid_score[right_seat]);
-    draw_played_zone(&pg->gs.self_played_rect,
-                     (pg->seat_play_anim[my_seat].active && pg->seat_action[my_seat] == 1)
-                         ? 0 : pg->seat_action[my_seat],
-                     pg->seat_played[my_seat], pg->seat_played_n[my_seat],
-                     pg->seat_bid_score[my_seat]);
+    if (!dealing) {
+        draw_played_zone(&pg->gs.left_played_rect,
+                         (pg->seat_play_anim[left_seat].active && pg->seat_action[left_seat] == 1)
+                             ? 0 : pg->seat_action[left_seat],
+                         pg->seat_played[left_seat], pg->seat_played_n[left_seat],
+                         pg->seat_bid_score[left_seat]);
+        draw_played_zone(&pg->gs.right_played_rect,
+                         (pg->seat_play_anim[right_seat].active && pg->seat_action[right_seat] == 1)
+                             ? 0 : pg->seat_action[right_seat],
+                         pg->seat_played[right_seat], pg->seat_played_n[right_seat],
+                         pg->seat_bid_score[right_seat]);
+        draw_played_zone(&pg->gs.self_played_rect,
+                         (pg->seat_play_anim[my_seat].active && pg->seat_action[my_seat] == 1)
+                             ? 0 : pg->seat_action[my_seat],
+                         pg->seat_played[my_seat], pg->seat_played_n[my_seat],
+                         pg->seat_bid_score[my_seat]);
+    }
 
     /* Center timer & contextual action buttons */
-    widget_timer_draw(&pg->timer);
+    if (!dealing) {
+        widget_timer_draw(&pg->timer);
 
-    if (!pg->disconnected) {
-        if (pg->round_over) {
-            widget_button_draw(&pg->btn_again);
-            widget_button_draw(&pg->btn_back_menu);
-        } else if (phase == DDZ_PHASE_WAITING) {
-            widget_button_draw(&pg->btn_ready);
-            if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
-                widget_button_draw(&pg->btn_fill_bots);
+        if (!pg->disconnected) {
+            if (pg->round_over) {
+                widget_button_draw(&pg->btn_again);
+                widget_button_draw(&pg->btn_back_menu);
+            } else if (phase == DDZ_PHASE_WAITING) {
+                widget_button_draw(&pg->btn_ready);
+                if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
+                    widget_button_draw(&pg->btn_fill_bots);
+                }
+            } else if (phase == DDZ_PHASE_BIDDING && turn == my_seat) {
+                widget_button_draw(&pg->btn_bid0);
+                widget_button_draw(&pg->btn_bid1);
+                widget_button_draw(&pg->btn_bid2);
+                widget_button_draw(&pg->btn_bid3);
+            } else if (phase == DDZ_PHASE_PLAYING && turn == my_seat) {
+                widget_button_draw(&pg->btn_pass);
+                widget_button_draw(&pg->btn_hint);
+                widget_button_draw(&pg->btn_play);
             }
-        } else if (phase == DDZ_PHASE_BIDDING && turn == my_seat) {
-            widget_button_draw(&pg->btn_bid0);
-            widget_button_draw(&pg->btn_bid1);
-            widget_button_draw(&pg->btn_bid2);
-            widget_button_draw(&pg->btn_bid3);
-        } else if (phase == DDZ_PHASE_PLAYING && turn == my_seat) {
-            widget_button_draw(&pg->btn_pass);
-            widget_button_draw(&pg->btn_hint);
-            widget_button_draw(&pg->btn_play);
         }
     }
 
     /* Bottom sort button & player hand */
     widget_button_draw(&pg->btn_sort);
-    widget_hand_draw(&pg->hand);
+    if (dealing) {
+        widget_hand_draw_prefix(&pg->hand, landed_self);
+    } else {
+        widget_hand_draw(&pg->hand);
+    }
 
     /* Flying play-card animations */
     draw_play_anim(&pg->seat_play_anim[left_seat], &pg->gs.left_played_rect);
     draw_play_anim(&pg->seat_play_anim[right_seat], &pg->gs.right_played_rect);
     draw_play_anim(&pg->seat_play_anim[my_seat], &pg->gs.self_played_rect);
+
+    /* Flying deal-card animation */
+    if (dealing) {
+        draw_deal_anim(pg, now);
+    }
 
     /* Temporary toast banner */
     if (pg->toast_msg[0] != L'\0') {

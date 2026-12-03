@@ -28,8 +28,10 @@ void widget_hand_clear_selection(WidgetHand* h);
 void widget_hand_select_cards(WidgetHand* h, const int* cards, int count);
 int  widget_hand_get_selected(const WidgetHand* h, int* out, int cap);
 int  widget_hand_get_card_rect(const WidgetHand* h, int card_id, UiRect* out_rect);
+int  widget_hand_get_slot_rect(const WidgetHand* h, int index, UiRect* out_rect);
 int  widget_hand_handle(WidgetHand* h, const ExMessage* msg);
 void widget_hand_tick(WidgetHand* h); /* 每帧推进选中/取消的抬牌动画 */
+void widget_hand_draw_prefix(const WidgetHand* h, int visible_count);
 void widget_hand_draw(const WidgetHand* h);
 
 #endif /* DDZ_WIDGETS_HAND_H */

@@ -109,7 +109,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
     if (!a->is_self && a->occupied && a->show_count && a->card_count > 0) {
         wchar_t cnt_buf[32];
         UiRect cnt_r = ui_rect_make(box.x + 8, box.y + box.h - 30, box.w - 16, 22);
-        if (a->card_count <= 5) {
+        if (!a->no_low_warn && a->card_count <= 5) {
             swprintf(cnt_buf, 32, L"! 剩 %d 张", a->card_count);
             ui_draw_panel_box(&cnt_r, UI_COL_DANGER, UI_COL_ACCENT, 8);
             ui_draw_text_rect(&cnt_r, cnt_buf, RGB(255, 250, 230), 14, 1,

@@ -243,6 +243,17 @@ int widget_hand_get_card_rect(const WidgetHand* h, int card_id, UiRect* out_rect
     return 0;
 }
 
+int widget_hand_get_slot_rect(const WidgetHand* h, int index, UiRect* out_rect)
+{
+    int x0, cy, cw, ch, step;
+
+    if (!h || !out_rect || index < 0 || index >= h->count) return 0;
+
+    hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
+    *out_rect = ui_rect_make(x0 + index * step, cy - hand_card_lift(h, index), cw, ch);
+    return 1;
+}
+
 int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 {
     if (!h || !msg) return 0;
@@ -360,7 +371,7 @@ void widget_hand_tick(WidgetHand* h)
     }
 }
 
-void widget_hand_draw(const WidgetHand* h)
+void widget_hand_draw_prefix(const WidgetHand* h, int visible_count)
 {
     int x0, cy, cw, ch, step;
     int i;
@@ -373,9 +384,13 @@ void widget_hand_draw(const WidgetHand* h)
         return;
     }
 
+    if (visible_count < 0) visible_count = 0;
+    if (visible_count > h->count) visible_count = h->count;
+    if (visible_count <= 0) return;
+
     hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
 
-    if (h->is_bomb_selected || h->is_rocket_selected) {
+    if (visible_count == h->count && (h->is_bomb_selected || h->is_rocket_selected)) {
         int badge_h = 24;
         int badge_y = cy - hand_lift_distance(ch) - badge_h - 4;
         UiRect badge;
@@ -388,7 +403,7 @@ void widget_hand_draw(const WidgetHand* h)
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    for (i = 0; i < h->count; ++i) {
+    for (i = 0; i < visible_count; ++i) {
         int vis = CARD_VIS_NORMAL;
         if (h->selected[i]) {
             if (h->is_bomb_selected || h->is_rocket_selected) {
@@ -400,4 +415,9 @@ void widget_hand_draw(const WidgetHand* h)
         widget_card_draw(h->cards[i], x0 + i * step, cy - hand_card_lift(h, i),
                          cw, ch, vis);
     }
+}
+
+void widget_hand_draw(const WidgetHand* h)
+{
+    widget_hand_draw_prefix(h, h ? h->count : 0);
 }

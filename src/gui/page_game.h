@@ -33,6 +33,14 @@ typedef struct {
 } PlayCardAnim;
 
 typedef struct {
+    int   active;
+    int   card_count;        /* cards dealt per seat (17) */
+    DWORD start_tick;
+    DWORD last_sfx_tick;
+    int   deferred_bid_turn; /* 1 if BID_TURN arrived while dealing */
+} DealAnim;
+
+typedef struct {
     GameScaffold gs;
     WidgetHand   hand;
     WidgetAvatar avatar_left;
@@ -82,6 +90,8 @@ typedef struct {
     int          seat_played_n[DDZ_NUM_SEATS];
     int          seat_bid_score[DDZ_NUM_SEATS];
     PlayCardAnim seat_play_anim[DDZ_NUM_SEATS];
+    int          pending_deal_anim;
+    DealAnim     deal_anim;
 
     int          top_bid;
     int          turn_lead;
