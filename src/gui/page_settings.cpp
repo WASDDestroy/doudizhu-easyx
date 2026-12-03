@@ -16,13 +16,6 @@ enum {
     ID_SET_BACK       = 207
 };
 
-static const wchar_t* k_anim_opts[4] = {
-    L"关闭 (占位)",
-    L"低 (占位)",
-    L"中 (占位)",
-    L"高 (占位)"
-};
-
 static const wchar_t* k_screen_opts[3] = {
     L"窗口化",
     L"无边框全屏",
@@ -134,7 +127,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                                     video_box.y + video_box.h - 126, 220, 108);
         UiRect win_r;
         int sm = app->settings.screen_mode;
-        int aq = app->settings.anim_quality;
+        int ae = app->settings.anim_enabled ? 1 : 0;
         int ri = app->settings.resolution_idx;
 
         ui_draw_text_rect(&title_r, L"画面与显示配置", UI_COL_ACCENT, 18, 1,
@@ -143,11 +136,11 @@ static void settings_right_draw(const UiRect* r, void* user)
         swprintf(buf, 160,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"当前画布尺寸: %d x %d\n"
-                 L"动画质量选项: %ls\n"
+                 L"界面动画开关: %ls\n"
                  L"目标分辨率选项: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  app->win_w, app->win_h,
-                 (aq >= 0 && aq < 4) ? k_anim_opts[aq] : L"关闭",
+                 ae ? L"开启" : L"关闭",
                  (ri >= 0 && ri < 4) ? k_res_opts[ri] : L"1280 x 720");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 16, 0, DT_LEFT | DT_TOP);
 
@@ -178,13 +171,13 @@ void page_settings_init(PageSettings* ps, AppState* app)
     if (!ps || !app) return;
     memset(ps, 0, sizeof(*ps));
 
-    menu_scaffold_init(&ps->sc, L"游戏设置", L"音频、屏幕模式与占位参数");
+    menu_scaffold_init(&ps->sc, L"游戏设置", L"音频、动画、屏幕模式与占位参数");
 
     widget_slider_init(&ps->sld_music, zero, L"音乐音量", 0, 100, app->settings.music_volume);
     widget_slider_init(&ps->sld_sfx, zero, L"音效音量", 0, 100, app->settings.sfx_volume);
     widget_checkbox_init(&ps->chk_mute, zero, L"全部静音", app->settings.muted);
-    widget_dropdown_init(&ps->dd_anim_quality, zero, L"动画质量 (占位)",
-                         k_anim_opts, 4, app->settings.anim_quality);
+    widget_checkbox_init(&ps->chk_anim, zero, L"开启界面动画",
+                         app->settings.anim_enabled);
     widget_dropdown_init(&ps->dd_screen_mode, zero, L"屏幕模式",
                          k_screen_opts, 3, app->settings.screen_mode);
     widget_dropdown_init(&ps->dd_resolution, zero, L"分辨率 (占位)",
@@ -194,7 +187,7 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 48, 10);
     menu_scaffold_add_slider(&ps->sc, ID_SET_SFX, &ps->sld_sfx, 48, 10);
     menu_scaffold_add_checkbox(&ps->sc, ID_SET_MUTE, &ps->chk_mute, 36, 12);
-    menu_scaffold_add_dropdown(&ps->sc, ID_SET_ANIM, &ps->dd_anim_quality, 56, 12);
+    menu_scaffold_add_checkbox(&ps->sc, ID_SET_ANIM, &ps->chk_anim, 36, 12);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 56, 12);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 56, 20);
     menu_scaffold_add_button(&ps->sc, ID_SET_BACK, &ps->btn_back, 46, 0);
@@ -208,7 +201,7 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->sld_music.value = clamp_range(app->settings.music_volume, 0, 100);
     ps->sld_sfx.value = clamp_range(app->settings.sfx_volume, 0, 100);
     ps->chk_mute.checked = app->settings.muted ? 1 : 0;
-    ps->dd_anim_quality.selected = clamp_range(app->settings.anim_quality, 0, 3);
+    ps->chk_anim.checked = app->settings.anim_enabled ? 1 : 0;
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
     ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, 3);
     ps->sld_music.dragging = 0;
@@ -255,7 +248,7 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             ps->settings_dirty = 0;
             break;
         case ID_SET_ANIM:
-            app->settings.anim_quality = ps->dd_anim_quality.selected;
+            app->settings.anim_enabled = ps->chk_anim.checked ? 1 : 0;
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
             break;

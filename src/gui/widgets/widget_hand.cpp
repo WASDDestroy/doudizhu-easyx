@@ -54,6 +54,25 @@ static void hand_compute_layout(const WidgetHand* h, int* out_x0, int* out_y,
     *out_step = step;
 }
 
+static void hand_snap_lifts(WidgetHand* h)
+{
+    int i;
+    int lift_px = 0;
+
+    if (!h) return;
+    if (h->count > 0) {
+        int x0, cy, cw, ch, step;
+        hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
+        lift_px = hand_lift_distance(ch);
+    }
+    for (i = 0; i < h->count && i < DDZ_MAX_HAND; ++i) {
+        h->lift[i] = h->selected[i] ? (float)lift_px : 0.0f;
+    }
+    for (; i < DDZ_MAX_HAND; ++i) {
+        h->lift[i] = 0.0f;
+    }
+}
+
 static void hand_sort_internal(WidgetHand* h)
 {
     int rank_cnt[15];
@@ -145,12 +164,28 @@ void widget_hand_init(WidgetHand* h, UiRect area)
     hand_reset_drag(h);
     h->area = area;
     h->sort_mode = 0;
+    h->anim_enabled = 1;
 }
 
 void widget_hand_set_area(WidgetHand* h, UiRect area)
 {
     if (!h) return;
     h->area = area;
+    if (!h->anim_enabled) {
+        hand_snap_lifts(h);
+    }
+}
+
+void widget_hand_set_anim_enabled(WidgetHand* h, int enabled)
+{
+    int flag = enabled ? 1 : 0;
+    if (!h) return;
+    if (h->anim_enabled == flag) return;
+    h->anim_enabled = flag;
+    if (!h->anim_enabled) {
+        hand_snap_lifts(h);
+    }
+    h->anim_tick = GetTickCount();
 }
 
 void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
@@ -193,7 +228,12 @@ void widget_hand_clear_selection(WidgetHand* h)
 {
     int i;
     if (!h) return;
-    for (i = 0; i < DDZ_MAX_HAND; ++i) h->selected[i] = 0;
+    for (i = 0; i < DDZ_MAX_HAND; ++i) {
+        h->selected[i] = 0;
+        if (!h->anim_enabled) {
+            h->lift[i] = 0.0f;
+        }
+    }
     h->is_bomb_selected = 0;
     h->is_rocket_selected = 0;
 }
@@ -214,6 +254,9 @@ void widget_hand_select_cards(WidgetHand* h, const int* cards, int count)
         }
     }
     hand_update_bomb_state(h);
+    if (!h->anim_enabled) {
+        hand_snap_lifts(h);
+    }
 }
 
 int widget_hand_get_selected(const WidgetHand* h, int* out, int cap)
@@ -273,6 +316,9 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
             h->selected[idx] = !h->selected[idx];
             h->drag_toggled[idx] = 1;
             hand_update_bomb_state(h);
+            if (!h->anim_enabled) {
+                hand_snap_lifts(h);
+            }
             return 1;
         }
         return 0;
@@ -312,6 +358,9 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
             h->drag_prev_y = y1;
             if (changed) {
                 hand_update_bomb_state(h);
+                if (!h->anim_enabled) {
+                    hand_snap_lifts(h);
+                }
                 return 1;
             }
         }
@@ -335,6 +384,12 @@ void widget_hand_tick(WidgetHand* h)
     float k;
 
     if (!h) return;
+
+    if (!h->anim_enabled) {
+        hand_snap_lifts(h);
+        h->anim_tick = GetTickCount();
+        return;
+    }
 
     now = GetTickCount();
     if (h->anim_tick == 0) {

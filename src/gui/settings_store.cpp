@@ -90,8 +90,8 @@ static void load_from_stream(FILE* fp, AppSettings* s)
             s->sfx_volume = atoi(val);
         } else if (strcmp(key, "muted") == 0) {
             s->muted = atoi(val);
-        } else if (strcmp(key, "anim_quality") == 0) {
-            s->anim_quality = atoi(val);
+        } else if (strcmp(key, "anim_enabled") == 0) {
+            s->anim_enabled = atoi(val);
         } else if (strcmp(key, "screen_mode") == 0) {
             s->screen_mode = atoi(val);
         } else if (strcmp(key, "resolution_idx") == 0) {
@@ -112,13 +112,13 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "music_volume=%d\n"
                  "sfx_volume=%d\n"
                  "muted=%d\n"
-                 "anim_quality=%d\n"
+                 "anim_enabled=%d\n"
                  "screen_mode=%d\n"
                  "resolution_idx=%d\n",
                  clean.music_volume,
                  clean.sfx_volume,
                  clean.muted,
-                 clean.anim_quality,
+                 clean.anim_enabled,
                  clean.screen_mode,
                  clean.resolution_idx);
     return (rc > 0) ? 1 : 0;
@@ -130,7 +130,7 @@ void settings_store_defaults(AppSettings* s)
     s->music_volume = 70;
     s->sfx_volume = 80;
     s->muted = 0;
-    s->anim_quality = 0;
+    s->anim_enabled = 1;
     s->screen_mode = 0;
     s->resolution_idx = 0;
 }
@@ -141,7 +141,7 @@ void settings_store_sanitize(AppSettings* s)
     s->music_volume = clamp_int(s->music_volume, 0, 100);
     s->sfx_volume = clamp_int(s->sfx_volume, 0, 100);
     s->muted = s->muted ? 1 : 0;
-    s->anim_quality = clamp_int(s->anim_quality, 0, 3);
+    s->anim_enabled = s->anim_enabled ? 1 : 0;
     s->screen_mode = clamp_int(s->screen_mode, 0, 2);
     s->resolution_idx = clamp_int(s->resolution_idx, 0, 3);
 }

@@ -19,7 +19,7 @@ typedef struct {
     WidgetSlider   sld_music;
     WidgetSlider   sld_sfx;
     WidgetCheckbox chk_mute;
-    WidgetDropdown dd_anim_quality;
+    WidgetCheckbox chk_anim;
     WidgetDropdown dd_screen_mode;
     WidgetDropdown dd_resolution;
     WidgetButton   btn_back;

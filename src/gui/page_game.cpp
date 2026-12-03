@@ -57,13 +57,13 @@ static DWORD deal_anim_total_ms(const DealAnim* a)
     return (DWORD)(total_cards - 1) * DEAL_ANIM_STEP_MS + DEAL_ANIM_FLIGHT_MS;
 }
 
-static void start_deal_anim(PageGame* pg)
+static void start_deal_anim(PageGame* pg, const AppState* app)
 {
     int n;
     int deferred;
     DWORD now;
 
-    if (!pg) return;
+    if (!pg || !app || !app->settings.anim_enabled) return;
     n = pg->hand.count;
     if (n <= 0) return;
     if (n > DDZ_MAX_HAND) n = DDZ_MAX_HAND;
@@ -112,6 +112,19 @@ static void tick_deal_anim(PageGame* pg, const AppState* app)
     DWORD launch_end;
 
     if (!pg || !pg->deal_anim.active) return;
+
+    if (app && !app->settings.anim_enabled) {
+        int deferred = pg->deal_anim.deferred_bid_turn;
+        cancel_deal_anim(pg);
+        if (deferred && app->client && !pg->round_over && !pg->disconnected &&
+            ddz_client_phase(app->client) == DDZ_PHASE_BIDDING) {
+            widget_timer_start(&pg->timer, 20);
+            if (ddz_client_turn(app->client) == ddz_client_my_seat(app->client)) {
+                sound_play(SND_TURN);
+            }
+        }
+        return;
+    }
 
     now = GetTickCount();
     elapsed = now - pg->deal_anim.start_tick;
@@ -249,7 +262,7 @@ static void draw_deal_anim(const PageGame* pg, DWORD now)
 
 static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
                                  const int* cards, int ncards, int combo_type);
-static void tick_play_anims(PageGame* pg);
+static void tick_play_anims(PageGame* pg, const AppState* app);
 
 static const wchar_t* err_code_to_zh(int code)
 {
@@ -487,6 +500,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     net_shutdown();
 
     sync_sound_button(pg, app);
+    widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     return 1;
 }
 
@@ -565,6 +579,7 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
     pg->join_start_tick = GetTickCount();
     pg->join_timeout_ms = DDZ_CONNECT_TIMEOUT_MS;
     sync_sound_button(pg, app);
+    widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     return 1;
 }
 
@@ -733,7 +748,12 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         cancel_all_play_anims(pg);
         cancel_deal_anim(pg);
         widget_hand_set_cards(&pg->hand, NULL, 0);
-        pg->pending_deal_anim = 1;
+        if (app->settings.anim_enabled) {
+            pg->pending_deal_anim = 1;
+        } else {
+            pg->pending_deal_anim = 0;
+            sound_play(SND_DEAL);
+        }
         refresh_seat_names(pg, app->client);
         wcsncpy(pg->status_banner, L"牌局开始，进入叫地主阶段", 127);
         break;
@@ -742,8 +762,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         widget_hand_set_cards(&pg->hand, e->cards, e->ncards);
         if (pg->pending_deal_anim) {
             pg->pending_deal_anim = 0;
-            if (pg->hand.count > 0) {
-                start_deal_anim(pg);
+            if (pg->hand.count > 0 && app->settings.anim_enabled) {
+                start_deal_anim(pg, app);
             }
         } else if (pg->deal_anim.active) {
             cancel_deal_anim(pg);
@@ -935,8 +955,9 @@ void page_game_update(PageGame* pg, AppState* app)
     if (!pg || !app) return;
 
     widget_timer_tick(&pg->timer);
+    widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     widget_hand_tick(&pg->hand);
-    tick_play_anims(pg);
+    tick_play_anims(pg, app);
     tick_deal_anim(pg, app);
 
     if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
@@ -1013,6 +1034,7 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         return GAME_ACT_NONE;
     }
 
+    widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     if (widget_hand_handle(&pg->hand, msg)) {
         sound_play(SND_SELECT);
     }
@@ -1160,6 +1182,11 @@ static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
 
     if (!pg || !cards || ncards <= 0 || seat < 0 || seat >= DDZ_NUM_SEATS) return;
 
+    if (!app || !app->settings.anim_enabled) {
+        cancel_seat_play_anim(pg, seat);
+        return;
+    }
+
     if (app && app->client) {
         int s = ddz_client_my_seat(app->client);
         if (s >= 0 && s < DDZ_NUM_SEATS) my_seat = s;
@@ -1235,12 +1262,16 @@ static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
     a->active      = 1;
 }
 
-static void tick_play_anims(PageGame* pg)
+static void tick_play_anims(PageGame* pg, const AppState* app)
 {
     DWORD now;
     int seat;
 
     if (!pg) return;
+    if (app && !app->settings.anim_enabled) {
+        cancel_all_play_anims(pg);
+        return;
+    }
     now = GetTickCount();
 
     for (seat = 0; seat < DDZ_NUM_SEATS; ++seat) {

@@ -14,6 +14,7 @@ typedef struct {
     int    is_rocket_selected;
     float  lift[DDZ_MAX_HAND]; /* 当前上移像素(动画状态), 0 = 平放在手牌区 */
     DWORD  anim_tick;          /* 上一帧动画时间戳(毫秒) */
+    int    anim_enabled;       /* 1: 启用选中上移渐变, 0: 立即到位 */
     int    dragging;                      /* 左键是否处于按下滑动选牌状态 */
     int    drag_toggled[DDZ_MAX_HAND];    /* 本次滑动中已翻转过的牌标记 */
     int    drag_prev_x;                   /* 上一次鼠标采样 X */
@@ -22,6 +23,7 @@ typedef struct {
 
 void widget_hand_init(WidgetHand* h, UiRect area);
 void widget_hand_set_area(WidgetHand* h, UiRect area);
+void widget_hand_set_anim_enabled(WidgetHand* h, int enabled);
 void widget_hand_set_cards(WidgetHand* h, const int* cards, int count);
 void widget_hand_toggle_sort(WidgetHand* h);
 void widget_hand_clear_selection(WidgetHand* h);

@@ -5,7 +5,7 @@ typedef struct {
     int music_volume;    /* 0..100 */
     int sfx_volume;      /* 0..100 */
     int muted;           /* 0 or 1 */
-    int anim_quality;    /* 0..3 placeholder */
+    int anim_enabled;    /* 0 or 1 */
     int screen_mode;     /* UiScreenMode: 0..2 */
     int resolution_idx;  /* 0..3 placeholder */
 } AppSettings;
