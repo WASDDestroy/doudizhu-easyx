@@ -13,9 +13,19 @@ static UiRect dropdown_box_rect(const WidgetDropdown* d)
 static UiRect dropdown_popup_rect(const WidgetDropdown* d)
 {
     UiRect box = dropdown_box_rect(d);
+    UiRenderState rs;
     int item_h = 30;
-    return ui_rect_make(box.x, box.y + box.h + 2, box.w,
-                        d->option_count * item_h);
+    int pop_h = d->option_count * item_h;
+    int pop_y = box.y + box.h + 2;
+    int limit_h;
+
+    ui_render_get_state(&rs);
+    limit_h = (rs.render_h > 0) ? rs.render_h : getheight();
+    if (limit_h > 0 && pop_y + pop_h > limit_h - 8 && box.y - 2 - pop_h >= 8) {
+        pop_y = box.y - 2 - pop_h;
+    }
+
+    return ui_rect_make(box.x, pop_y, box.w, pop_h);
 }
 
 void widget_dropdown_init(WidgetDropdown* d, UiRect rect, const wchar_t* label,

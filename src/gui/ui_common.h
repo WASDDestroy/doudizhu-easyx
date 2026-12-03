@@ -7,6 +7,7 @@
 #include <easyx.h>
 #include <stdint.h>
 #include <wchar.h>
+#include "display_monitor.h"
 
 /* Layout rectangle */
 typedef struct {
@@ -35,6 +36,12 @@ typedef struct {
     int viewport_w;
     int viewport_h;
     int scaled;
+    int monitor_index;
+    int monitor_count;
+    int monitor_x;
+    int monitor_y;
+    int monitor_w;
+    int monitor_h;
 } UiRenderState;
 
 /* Menu / Settings / Credits palette */
@@ -92,6 +99,7 @@ void           ui_resolution_get(int idx, int* out_w, int* out_h);
 const wchar_t* ui_resolution_label(int idx);
 
 void           ui_apply_screen_mode(int mode, int render_w, int render_h,
+                                    int monitor_idx, const char* monitor_device,
                                     int* out_w, int* out_h);
 void           ui_render_get_state(UiRenderState* out);
 void           ui_render_begin_frame(void);

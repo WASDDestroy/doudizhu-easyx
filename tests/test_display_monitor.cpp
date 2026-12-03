@@ -1,0 +1,233 @@
+#include "display_monitor.h"
+#include "settings_store.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int g_pass = 0;
+static int g_fail = 0;
+
+static void check(int cond, const char* what)
+{
+    if (cond) {
+        ++g_pass;
+    } else {
+        ++g_fail;
+        printf("  FAIL: %s\n", what);
+    }
+}
+
+static void make_monitor(DisplayMonitorInfo* m,
+                         int is_primary,
+                         int left, int top, int right, int bottom,
+                         int work_bottom_trim,
+                         const char* dev)
+{
+    memset(m, 0, sizeof(*m));
+    m->is_primary = is_primary;
+    m->monitor_rect.left = left;
+    m->monitor_rect.top = top;
+    m->monitor_rect.right = right;
+    m->monitor_rect.bottom = bottom;
+    m->work_rect.left = left;
+    m->work_rect.top = top;
+    m->work_rect.right = right;
+    m->work_rect.bottom = bottom - work_bottom_trim;
+    if (dev) {
+        strncpy(m->device_name, dev, DISPLAY_DEVICE_NAME_CAP - 1);
+        m->device_name[DISPLAY_DEVICE_NAME_CAP - 1] = '\0';
+    }
+}
+
+static void test_host_enumerate(void)
+{
+    DisplayMonitorList list;
+    int i;
+
+    display_monitor_enumerate(&list);
+    check(list.count >= 1 && list.count <= DISPLAY_MAX_MONITORS,
+          "host monitor count >= 1");
+    check(list.items[0].index == 0, "first item index == 0");
+    check(list.items[0].is_primary == 1, "first item is primary");
+    for (i = 0; i < list.count; ++i) {
+        check(list.items[i].width > 0 && list.items[i].height > 0,
+              "monitor dimensions positive");
+        check(list.items[i].label[0] != L'\0',
+              "monitor label non-empty");
+    }
+}
+
+static void test_sort_and_finalize(void)
+{
+    DisplayMonitorList list;
+    memset(&list, 0, sizeof(list));
+    list.count = 3;
+
+    /* Put right secondary first, primary second, left secondary third */
+    make_monitor(&list.items[0], 0, 1920, 120, 4480, 1560, 40, "\\\\.\\DISPLAY3");
+    make_monitor(&list.items[1], 1, 0, 0, 1920, 1080, 40, "\\\\.\\DISPLAY1");
+    make_monitor(&list.items[2], 0, -1920, 0, 0, 1080, 40, "\\\\.\\DISPLAY2");
+
+    display_monitor_finalize_list(&list);
+
+    check(list.items[0].is_primary == 1 && list.items[0].index == 0,
+          "sorted primary at index 0");
+    check(strcmp(list.items[0].device_name, "\\\\.\\DISPLAY1") == 0,
+          "sorted index 0 is DISPLAY1");
+    check(list.items[1].monitor_rect.left == -1920 && list.items[1].index == 1,
+          "sorted left monitor at index 1");
+    check(list.items[2].monitor_rect.left == 1920 && list.items[2].index == 2,
+          "sorted right monitor at index 2");
+    check(list.items[2].width == 2560 && list.items[2].height == 1440,
+          "computed dimensions match monitor_rect");
+    check(wcsstr(list.items[0].label, L"(主)") != NULL,
+          "primary label contains primary tag");
+    check(wcsstr(list.items[1].label, L"1920x1080") != NULL,
+          "secondary label contains resolution");
+}
+
+static void test_resolve_index(void)
+{
+    DisplayMonitorList list;
+    memset(&list, 0, sizeof(list));
+    list.count = 3;
+    make_monitor(&list.items[0], 1, 0, 0, 1920, 1080, 40, "\\\\.\\DISPLAY1");
+    make_monitor(&list.items[1], 0, -1920, 0, 0, 1080, 40, "\\\\.\\DISPLAY2");
+    make_monitor(&list.items[2], 0, 1920, 0, 3840, 1080, 40, "\\\\.\\DISPLAY3");
+    display_monitor_finalize_list(&list);
+
+    /* Auto mode follows current window monitor */
+    check(display_monitor_resolve_index(&list, -1, "", 1) == 1,
+          "auto mode follows current_win_idx 1");
+    check(display_monitor_resolve_index(&list, -1, NULL, -1) == 0,
+          "auto mode falls back to 0 when current_win_idx invalid");
+
+    /* Explicit device name takes priority over stale index */
+    check(display_monitor_resolve_index(&list, 0, "\\\\.\\display3", 0) == 2,
+          "explicit device name resolves case-insensitively");
+
+    /* Explicit index when device name is empty */
+    check(display_monitor_resolve_index(&list, 1, "", 0) == 1,
+          "explicit index resolves when device empty");
+
+    /* Disconnected monitor falls back safely */
+    check(display_monitor_resolve_index(&list, 5, "\\\\.\\DISPLAY99", 2) == 2,
+          "disconnected monitor falls back to current_win_idx");
+    check(display_monitor_resolve_index(&list, 5, "\\\\.\\DISPLAY99", -1) == 0,
+          "disconnected monitor falls back to 0 when current_win_idx invalid");
+}
+
+static void test_calc_placement(void)
+{
+    DisplayMonitorList list;
+    DisplayWindowPlacement p;
+
+    memset(&list, 0, sizeof(list));
+    list.count = 3;
+    make_monitor(&list.items[0], 1, 0, 0, 1920, 1080, 40, "\\\\.\\DISPLAY1");
+    make_monitor(&list.items[1], 0, -1920, 0, 0, 1080, 40, "\\\\.\\DISPLAY2");
+    make_monitor(&list.items[2], 0, 1920, 120, 4480, 1560, 40, "\\\\.\\DISPLAY3");
+    display_monitor_finalize_list(&list);
+
+    /* Borderless/fullscreen on left monitor with negative X */
+    display_monitor_calc_placement(&list.items[1], 0, 1280, 720, 16, 39, &p);
+    check(p.monitor_index == 1, "negative-X fullscreen monitor_index == 1");
+    check(p.win_x == -1920 && p.win_y == 0,
+          "negative-X fullscreen placed at (-1920, 0), not (0, 0)");
+    check(p.win_w == 1920 && p.win_h == 1080,
+          "negative-X fullscreen size == 1920x1080");
+    check(p.client_w == 1920 && p.client_h == 1080,
+          "negative-X fullscreen client size == 1920x1080");
+
+    /* Borderless/fullscreen on right monitor with Y offset */
+    display_monitor_calc_placement(&list.items[2], 0, 1280, 720, 16, 39, &p);
+    check(p.win_x == 1920 && p.win_y == 120,
+          "right monitor fullscreen placed at (1920, 120)");
+    check(p.win_w == 2560 && p.win_h == 1440,
+          "right monitor fullscreen size == 2560x1440");
+
+    /* Windowed centered on negative-X monitor */
+    display_monitor_calc_placement(&list.items[1], 1, 1280, 720, 16, 39, &p);
+    check(p.client_w == 1280 && p.client_h == 720,
+          "windowed fits natively on 1920x1040 work area");
+    check(p.win_w == 1296 && p.win_h == 759,
+          "windowed outer size includes frame");
+    check(p.win_x == -1920 + (1920 - 1296) / 2,
+          "windowed X centered on negative-X monitor");
+    check(p.win_y == 0 + (1040 - 759) / 2,
+          "windowed Y centered in work area");
+
+    /* Windowed aspect-fit downscale when render resolution exceeds monitor work area */
+    display_monitor_calc_placement(&list.items[1], 1, 1920, 1080, 16, 39, &p);
+    check(p.client_w <= 1920 - 16 && p.client_h <= 1040 - 39,
+          "windowed 1920x1080 downscales to fit 1920x1040 work area");
+    check(p.win_x >= -1920 && p.win_y >= 0,
+          "downscaled window stays within negative-X monitor work area");
+}
+
+static void test_settings_roundtrip(void)
+{
+    const char* tmp_path = "build\\test_display_settings.ini";
+    const char* legacy_path = "build\\test_legacy_settings.ini";
+    AppSettings s1, s2;
+    FILE* fp;
+
+    settings_store_defaults(&s1);
+    check(s1.monitor_idx == -1 && s1.monitor_device[0] == '\0',
+          "default monitor preference is auto");
+
+    s1.screen_mode = 1;
+    s1.resolution_idx = 2;
+    s1.monitor_idx = 1;
+    strncpy(s1.monitor_device, "\\\\.\\DISPLAY2", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
+    s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
+
+    check(settings_store_save_file(&s1, tmp_path) == 1,
+          "save settings with monitor preference");
+    check(settings_store_load_file(&s2, tmp_path) == 1,
+          "load settings with monitor preference");
+    check(s2.screen_mode == 1 && s2.resolution_idx == 2,
+          "screen_mode and resolution_idx round-trip");
+    check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
+          "monitor_idx and monitor_device round-trip");
+
+    /* Legacy INI without monitor keys defaults to auto */
+    fp = fopen(legacy_path, "wb");
+    if (fp) {
+        fprintf(fp, "music_volume=55\nsfx_volume=66\nscreen_mode=2\n");
+        fclose(fp);
+    }
+    check(settings_store_load_file(&s2, legacy_path) == 1,
+          "load legacy settings file");
+    check(s2.monitor_idx == -1 && s2.monitor_device[0] == '\0',
+          "legacy settings default to auto monitor");
+    check(s2.screen_mode == 2 && s2.music_volume == 55,
+          "legacy settings preserve other fields");
+
+    /* Sanitize out-of-range monitor_idx and clears device when auto */
+    s2.monitor_idx = -99;
+    strncpy(s2.monitor_device, "\\\\.\\DISPLAY2\n", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
+    settings_store_sanitize(&s2);
+    check(s2.monitor_idx == -1 && s2.monitor_device[0] == '\0',
+          "sanitize clamps negative monitor_idx to -1 and clears device");
+
+    s2.monitor_idx = 99;
+    settings_store_sanitize(&s2);
+    check(s2.monitor_idx == 7, "sanitize clamps high monitor_idx to 7");
+
+    remove(tmp_path);
+    remove(legacy_path);
+}
+
+int main(void)
+{
+    printf("=== test_display_monitor ===\n");
+    test_host_enumerate();
+    test_sort_and_finalize();
+    test_resolve_index();
+    test_calc_placement();
+    test_settings_roundtrip();
+
+    printf("Passed: %d, Failed: %d\n", g_pass, g_fail);
+    return (g_fail == 0) ? 0 : 1;
+}

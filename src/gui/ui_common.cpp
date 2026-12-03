@@ -17,7 +17,9 @@ static const UiResolutionPreset k_res_presets[UI_RESOLUTION_COUNT] = {
 };
 
 static IMAGE g_render_target;
-static UiRenderState g_render = { 1280, 720, 1280, 720, 0, 0, 1280, 720, 0 };
+static UiRenderState g_render = {
+    1280, 720, 1280, 720, 0, 0, 1280, 720, 0, 0, 1, 0, 0, 1280, 720
+};
 
 UiRect ui_rect_make(int x, int y, int w, int h)
 {
@@ -141,48 +143,49 @@ static void fit_aspect_rect(int src_w, int src_h, int dst_w, int dst_h,
 }
 
 void ui_apply_screen_mode(int mode, int render_w, int render_h,
+                          int monitor_idx, const char* monitor_device,
                           int* out_w, int* out_h)
 {
     HWND hwnd = GetHWnd();
-    int scr_w = GetSystemMetrics(SM_CXSCREEN);
-    int scr_h = GetSystemMetrics(SM_CYSCREEN);
-    RECT wa;
-    int wa_w, wa_h;
-    int disp_w, disp_h;
+    DisplayMonitorList mon_list;
+    const DisplayMonitorInfo* target_mon;
+    DisplayWindowPlacement place;
+    int cur_mon_idx = -1;
+    int target_idx = 0;
     int actual_disp_w, actual_disp_h;
     LONG_PTR cur_style = 0;
     LONG_PTR win_style;
+    LONG_PTR pop_style;
     DWORD ex_style = 0;
+    RECT frame_r;
+    int frame_w = 0;
+    int frame_h = 0;
 
     if (render_w < 640) render_w = 1280;
     if (render_h < 400) render_h = 720;
-    if (scr_w < 800) scr_w = 1280;
-    if (scr_h < 600) scr_h = 720;
 
-    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-        wa.left = 0;
-        wa.top = 0;
-        wa.right = scr_w;
-        wa.bottom = scr_h;
-    }
-    wa_w = wa.right - wa.left;
-    wa_h = wa.bottom - wa.top;
-    if (wa_w < 640) wa_w = scr_w;
-    if (wa_h < 400) wa_h = scr_h;
+    display_monitor_enumerate(&mon_list);
+    cur_mon_idx = display_monitor_find_by_hwnd(&mon_list, hwnd);
+    target_idx = display_monitor_resolve_index(&mon_list, monitor_idx,
+                                               monitor_device, cur_mon_idx);
+    if (target_idx < 0 || target_idx >= mon_list.count) target_idx = 0;
+    target_mon = &mon_list.items[target_idx];
 
     if (hwnd) {
         cur_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     }
+
     win_style = cur_style;
     win_style &= ~(LONG_PTR)(WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX);
     win_style |= (LONG_PTR)(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
 
-    if (mode == UI_SCREEN_WINDOWED) {
-        RECT frame_r;
-        int frame_w, frame_h;
-        int max_cw, max_ch;
+    pop_style = cur_style;
+    pop_style &= ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+                             WS_MAXIMIZEBOX | WS_SYSMENU);
+    pop_style |= (LONG_PTR)WS_POPUP;
 
+    if (mode == UI_SCREEN_WINDOWED) {
         frame_r.left = 0;
         frame_r.top = 0;
         frame_r.right = 0;
@@ -190,73 +193,58 @@ void ui_apply_screen_mode(int mode, int render_w, int render_h,
         AdjustWindowRectEx(&frame_r, (DWORD)win_style, FALSE, ex_style);
         frame_w = frame_r.right - frame_r.left;
         frame_h = frame_r.bottom - frame_r.top;
-
-        max_cw = wa_w - frame_w;
-        max_ch = wa_h - frame_h;
-        if (max_cw < 640) max_cw = 640;
-        if (max_ch < 400) max_ch = 400;
-
-        if (render_w <= max_cw && render_h <= max_ch) {
-            disp_w = render_w;
-            disp_h = render_h;
-        } else {
-            fit_aspect_rect(render_w, render_h, max_cw, max_ch, &disp_w, &disp_h);
-        }
-    } else {
-        disp_w = scr_w;
-        disp_h = scr_h;
     }
 
+    display_monitor_calc_placement(target_mon,
+                                   (mode == UI_SCREEN_WINDOWED) ? 1 : 0,
+                                   render_w, render_h,
+                                   frame_w, frame_h,
+                                   &place);
+
     if (hwnd) {
+        LONG_PTR target_style = (mode == UI_SCREEN_WINDOWED) ? win_style : pop_style;
+        HWND z_order = (mode == UI_SCREEN_FULLSCREEN) ? HWND_TOPMOST : HWND_NOTOPMOST;
+
         SetWorkingImage(NULL);
         EndBatchDraw();
-        Resize(NULL, disp_w, disp_h);
 
-        if (mode == UI_SCREEN_WINDOWED) {
-            RECT wr;
-            int win_w, win_h, pos_x, pos_y;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, win_style);
-
-            wr.left = 0;
-            wr.top = 0;
-            wr.right = disp_w;
-            wr.bottom = disp_h;
-            AdjustWindowRectEx(&wr, (DWORD)win_style, FALSE, ex_style);
-            win_w = wr.right - wr.left;
-            win_h = wr.bottom - wr.top;
-            pos_x = wa.left + (wa_w - win_w) / 2;
-            pos_y = wa.top + (wa_h - win_h) / 2;
-            if (pos_x < wa.left) pos_x = wa.left;
-            if (pos_y < wa.top) pos_y = wa.top;
-            SetWindowPos(hwnd, HWND_NOTOPMOST, pos_x, pos_y, win_w, win_h,
-                         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        } else {
-            HWND z_order = (mode == UI_SCREEN_FULLSCREEN) ? HWND_TOPMOST : HWND_NOTOPMOST;
-            LONG_PTR pop_style = cur_style;
-            pop_style &= ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
-                                     WS_MAXIMIZEBOX | WS_SYSMENU);
-            pop_style |= (LONG_PTR)WS_POPUP;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, pop_style);
-            SetWindowPos(hwnd, z_order, 0, 0, disp_w, disp_h,
-                         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        if (IsZoomed(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
         }
+
+        SetWindowLongPtrW(hwnd, GWL_STYLE, target_style);
+        SetWindowPos(hwnd, z_order,
+                     place.win_x, place.win_y, place.win_w, place.win_h,
+                     SWP_FRAMECHANGED | SWP_NOACTIVATE);
+
+        Resize(NULL, place.client_w, place.client_h);
+
+        SetWindowPos(hwnd, z_order,
+                     place.win_x, place.win_y, place.win_w, place.win_h,
+                     SWP_FRAMECHANGED | SWP_SHOWWINDOW);
 
         actual_disp_w = getwidth();
         actual_disp_h = getheight();
-        if (actual_disp_w <= 0) actual_disp_w = disp_w;
-        if (actual_disp_h <= 0) actual_disp_h = disp_h;
+        if (actual_disp_w <= 0) actual_disp_w = place.client_w;
+        if (actual_disp_h <= 0) actual_disp_h = place.client_h;
 
         BeginBatchDraw();
         flushmessage(EX_MOUSE);
     } else {
-        actual_disp_w = disp_w;
-        actual_disp_h = disp_h;
+        actual_disp_w = place.client_w;
+        actual_disp_h = place.client_h;
     }
 
     g_render.render_w = render_w;
     g_render.render_h = render_h;
     g_render.display_w = actual_disp_w;
     g_render.display_h = actual_disp_h;
+    g_render.monitor_index = target_idx;
+    g_render.monitor_count = mon_list.count;
+    g_render.monitor_x = target_mon->monitor_rect.left;
+    g_render.monitor_y = target_mon->monitor_rect.top;
+    g_render.monitor_w = target_mon->width;
+    g_render.monitor_h = target_mon->height;
 
     if (actual_disp_w == render_w && actual_disp_h == render_h) {
         g_render.scaled = 0;

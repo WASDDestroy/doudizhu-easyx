@@ -1,13 +1,17 @@
 #ifndef DDZ_GUI_SETTINGS_STORE_H
 #define DDZ_GUI_SETTINGS_STORE_H
 
+#define DDZ_SETTINGS_MONITOR_DEV_CAP 64
+
 typedef struct {
-    int music_volume;    /* 0..100 */
-    int sfx_volume;      /* 0..100 */
-    int muted;           /* 0 or 1 */
-    int anim_enabled;    /* 0 or 1 */
-    int screen_mode;     /* UiScreenMode: 0..2 */
-    int resolution_idx;  /* 0..3 (UiResolutionPreset index) */
+    int  music_volume;    /* 0..100 */
+    int  sfx_volume;      /* 0..100 */
+    int  muted;           /* 0 or 1 */
+    int  anim_enabled;    /* 0 or 1 */
+    int  screen_mode;     /* UiScreenMode: 0..2 */
+    int  resolution_idx;  /* 0..3 (UiResolutionPreset index) */
+    int  monitor_idx;     /* -1 = auto (follow current window), 0..7 = explicit monitor */
+    char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
 } AppSettings;
 
 void settings_store_defaults(AppSettings* s);

@@ -3,7 +3,7 @@
 
 #include "widget_types.h"
 
-#define WIDGET_DROPDOWN_MAX_OPTS 8
+#define WIDGET_DROPDOWN_MAX_OPTS 16
 
 typedef struct {
     UiRect         rect;

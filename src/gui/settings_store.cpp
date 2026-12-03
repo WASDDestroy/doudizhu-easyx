@@ -96,6 +96,11 @@ static void load_from_stream(FILE* fp, AppSettings* s)
             s->screen_mode = atoi(val);
         } else if (strcmp(key, "resolution_idx") == 0) {
             s->resolution_idx = atoi(val);
+        } else if (strcmp(key, "monitor_idx") == 0) {
+            s->monitor_idx = atoi(val);
+        } else if (strcmp(key, "monitor_device") == 0) {
+            strncpy(s->monitor_device, val, DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
+            s->monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
         }
     }
     settings_store_sanitize(s);
@@ -114,13 +119,17 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "muted=%d\n"
                  "anim_enabled=%d\n"
                  "screen_mode=%d\n"
-                 "resolution_idx=%d\n",
+                 "resolution_idx=%d\n"
+                 "monitor_idx=%d\n"
+                 "monitor_device=%s\n",
                  clean.music_volume,
                  clean.sfx_volume,
                  clean.muted,
                  clean.anim_enabled,
                  clean.screen_mode,
-                 clean.resolution_idx);
+                 clean.resolution_idx,
+                 clean.monitor_idx,
+                 clean.monitor_device);
     return (rc > 0) ? 1 : 0;
 }
 
@@ -133,10 +142,13 @@ void settings_store_defaults(AppSettings* s)
     s->anim_enabled = 1;
     s->screen_mode = 0;
     s->resolution_idx = 0;
+    s->monitor_idx = -1;
+    s->monitor_device[0] = '\0';
 }
 
 void settings_store_sanitize(AppSettings* s)
 {
+    int i;
     if (!s) return;
     s->music_volume = clamp_int(s->music_volume, 0, 100);
     s->sfx_volume = clamp_int(s->sfx_volume, 0, 100);
@@ -144,6 +156,17 @@ void settings_store_sanitize(AppSettings* s)
     s->anim_enabled = s->anim_enabled ? 1 : 0;
     s->screen_mode = clamp_int(s->screen_mode, 0, 2);
     s->resolution_idx = clamp_int(s->resolution_idx, 0, 3);
+    s->monitor_idx = clamp_int(s->monitor_idx, -1, 7);
+    s->monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
+    for (i = 0; s->monitor_device[i] != '\0'; ++i) {
+        if (s->monitor_device[i] == '\r' || s->monitor_device[i] == '\n') {
+            s->monitor_device[i] = '\0';
+            break;
+        }
+    }
+    if (s->monitor_idx < 0) {
+        s->monitor_device[0] = '\0';
+    }
 }
 
 int settings_store_load(AppSettings* s)

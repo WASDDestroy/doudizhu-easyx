@@ -126,6 +126,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     BeginBatchDraw();
 
     ui_apply_screen_mode(ctx.app.settings.screen_mode, res_w, res_h,
+                         ctx.app.settings.monitor_idx,
+                         ctx.app.settings.monitor_device,
                          &ctx.app.win_w, &ctx.app.win_h);
 
     sound_apply_settings(ctx.app.settings.music_volume,

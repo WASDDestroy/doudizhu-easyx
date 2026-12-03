@@ -15,17 +15,19 @@ typedef enum {
 } SettingsAction;
 
 typedef struct {
-    MenuScaffold   sc;
-    WidgetSlider   sld_music;
-    WidgetSlider   sld_sfx;
-    WidgetCheckbox chk_mute;
-    WidgetCheckbox chk_anim;
-    WidgetDropdown dd_screen_mode;
-    WidgetDropdown dd_resolution;
-    WidgetButton   btn_back;
-    DWORD          last_sfx_preview_ms;
-    int            sfx_preview_dirty;
-    int            settings_dirty;
+    MenuScaffold       sc;
+    WidgetSlider       sld_music;
+    WidgetSlider       sld_sfx;
+    WidgetCheckbox     chk_mute;
+    WidgetCheckbox     chk_anim;
+    WidgetDropdown     dd_screen_mode;
+    WidgetDropdown     dd_monitor;
+    WidgetDropdown     dd_resolution;
+    WidgetButton       btn_back;
+    DisplayMonitorList monitors;
+    DWORD              last_sfx_preview_ms;
+    int                sfx_preview_dirty;
+    int                settings_dirty;
 } PageSettings;
 
 void           page_settings_init(PageSettings* ps, AppState* app);
