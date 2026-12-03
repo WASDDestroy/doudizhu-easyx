@@ -32,7 +32,7 @@ rem  Add new .cpp files here. An explicit list is easier to audit than a glob:
 rem  a missing file is obvious instead of silently not being compiled.
 set "SRV_SRC=src\server\main.cpp src\server\room.cpp src\server\game.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp src\bot\simple_bot.cpp"
 set "CON_SRC=demo\console_client\main.c"
-set "GUI_SRC=src\gui\main.cpp src\gui\ui_common.cpp src\gui\sound.cpp src\gui\scaffold_menu.cpp src\gui\scaffold_game.cpp src\gui\page_menu.cpp src\gui\page_settings.cpp src\gui\page_credits.cpp src\gui\page_game.cpp src\gui\widgets\widget_button.cpp src\gui\widgets\widget_slider.cpp src\gui\widgets\widget_checkbox.cpp src\gui\widgets\widget_textview.cpp src\gui\widgets\widget_dropdown.cpp src\gui\widgets\widget_card.cpp src\gui\widgets\widget_hand.cpp src\gui\widgets\widget_avatar.cpp src\gui\widgets\widget_timer.cpp"
+set "GUI_SRC=src\gui\main.cpp src\gui\ui_common.cpp src\gui\sound.cpp src\gui\settings_store.cpp src\gui\scaffold_menu.cpp src\gui\scaffold_game.cpp src\gui\page_menu.cpp src\gui\page_settings.cpp src\gui\page_credits.cpp src\gui\page_game.cpp src\gui\widgets\widget_button.cpp src\gui\widgets\widget_slider.cpp src\gui\widgets\widget_checkbox.cpp src\gui\widgets\widget_textview.cpp src\gui\widgets\widget_dropdown.cpp src\gui\widgets\widget_card.cpp src\gui\widgets\widget_hand.cpp src\gui\widgets\widget_avatar.cpp src\gui\widgets\widget_timer.cpp"
 set "GUI_EXTRA=src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp"
 set "SHARED_SRC=src\client\client.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp"
 set "TEST_SRC=tests\test_combo.cpp"

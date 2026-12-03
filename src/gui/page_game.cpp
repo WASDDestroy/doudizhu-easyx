@@ -2,6 +2,7 @@
 #include "widgets/widget_card.h"
 #include "tcp.h"
 #include "sound.h"
+#include "settings_store.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -77,6 +78,7 @@ static void toggle_mute(PageGame* pg, AppState* app)
     app->settings.muted = app->settings.muted ? 0 : 1;
     sound_apply_settings(app->settings.music_volume, app->settings.sfx_volume,
                          app->settings.muted);
+    settings_store_save(&app->settings);
     sync_sound_button(pg, app);
     show_toast(pg, app->settings.muted ? L"已静音：音效与背景音乐" : L"已开启音效与背景音乐");
 }
@@ -263,6 +265,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     net_local_ip(pg->host_ip_display, sizeof(pg->host_ip_display));
     net_shutdown();
 
+    sync_sound_button(pg, app);
     return 1;
 }
 
@@ -310,6 +313,7 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
         page_game_stop(pg, app);
         return 0;
     }
+    sync_sound_button(pg, app);
     return 1;
 }
 

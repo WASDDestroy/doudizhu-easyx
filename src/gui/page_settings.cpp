@@ -1,4 +1,6 @@
 #include "page_settings.h"
+#include "sound.h"
+#include "settings_store.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +39,39 @@ static const wchar_t* k_res_opts[4] = {
 typedef struct {
     const AppState* app;
 } SettingsRightCtx;
+
+static int clamp_range(int v, int lo, int hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void apply_audio_from_settings(const AppState* app)
+{
+    if (!app) return;
+    sound_apply_settings(app->settings.music_volume,
+                         app->settings.sfx_volume,
+                         app->settings.muted);
+}
+
+static void trigger_sfx_preview(PageSettings* ps, const AppState* app, int force)
+{
+    DWORD now;
+    if (!ps || !app) return;
+    if (app->settings.muted || app->settings.sfx_volume <= 0) {
+        ps->sfx_preview_dirty = 0;
+        return;
+    }
+    now = GetTickCount();
+    if (force || (DWORD)(now - ps->last_sfx_preview_ms) >= 140) {
+        sound_play(SND_SELECT);
+        ps->last_sfx_preview_ms = now;
+        ps->sfx_preview_dirty = 0;
+    } else {
+        ps->sfx_preview_dirty = 1;
+    }
+}
 
 static void draw_meter_bar(int x, int y, int w, int h, const wchar_t* label, int val, int muted)
 {
@@ -167,6 +202,21 @@ void page_settings_init(PageSettings* ps, AppState* app)
     page_settings_layout(ps, app->win_w, app->win_h);
 }
 
+void page_settings_sync(PageSettings* ps, const AppState* app)
+{
+    if (!ps || !app) return;
+    ps->sld_music.value = clamp_range(app->settings.music_volume, 0, 100);
+    ps->sld_sfx.value = clamp_range(app->settings.sfx_volume, 0, 100);
+    ps->chk_mute.checked = app->settings.muted ? 1 : 0;
+    ps->dd_anim_quality.selected = clamp_range(app->settings.anim_quality, 0, 3);
+    ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
+    ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, 3);
+    ps->sld_music.dragging = 0;
+    ps->sld_sfx.dragging = 0;
+    ps->sfx_preview_dirty = 0;
+    ps->settings_dirty = 0;
+}
+
 void page_settings_layout(PageSettings* ps, int win_w, int win_h)
 {
     if (!ps) return;
@@ -186,31 +236,65 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
         switch (id) {
         case ID_SET_MUSIC:
             app->settings.music_volume = ps->sld_music.value;
+            apply_audio_from_settings(app);
+            ps->settings_dirty = 1;
             break;
         case ID_SET_SFX:
             app->settings.sfx_volume = ps->sld_sfx.value;
+            apply_audio_from_settings(app);
+            ps->settings_dirty = 1;
+            trigger_sfx_preview(ps, app, 0);
             break;
         case ID_SET_MUTE:
             app->settings.muted = ps->chk_mute.checked;
+            apply_audio_from_settings(app);
+            if (!app->settings.muted) {
+                sound_play(SND_CLICK);
+            }
+            settings_store_save(&app->settings);
+            ps->settings_dirty = 0;
             break;
         case ID_SET_ANIM:
             app->settings.anim_quality = ps->dd_anim_quality.selected;
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
             break;
         case ID_SET_SCREEN:
             app->settings.screen_mode = ps->dd_screen_mode.selected;
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
             ui_apply_screen_mode(app->settings.screen_mode, 1280, 720,
                                  &app->win_w, &app->win_h);
             return SETTINGS_ACT_RESIZED;
         case ID_SET_RESOLUTION:
             app->settings.resolution_idx = ps->dd_resolution.selected;
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
             break;
         case ID_SET_BACK:
+            if (ps->settings_dirty) {
+                settings_store_save(&app->settings);
+                ps->settings_dirty = 0;
+            }
+            ps->sfx_preview_dirty = 0;
+            sound_play(SND_CLICK);
             menu_scaffold_collapse_dropdowns(&ps->sc);
             return SETTINGS_ACT_BACK;
         default:
             break;
         }
     }
+
+    if (msg->message == WM_LBUTTONUP) {
+        if (ps->sfx_preview_dirty) {
+            trigger_sfx_preview(ps, app, 1);
+        }
+        if (ps->settings_dirty) {
+            settings_store_save(&app->settings);
+            ps->settings_dirty = 0;
+        }
+    }
+
     return SETTINGS_ACT_NONE;
 }
 

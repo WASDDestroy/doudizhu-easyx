@@ -4,6 +4,7 @@
 #include "page_credits.h"
 #include "page_game.h"
 #include "sound.h"
+#include "settings_store.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -49,6 +50,7 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
                 page_menu_set_error(&ctx->menu, err);
             }
         } else if (act == MENU_ACT_GO_SETTINGS) {
+            page_settings_sync(&ctx->settings, &ctx->app);
             ctx->app.current_page = PAGE_SETTINGS;
         } else if (act == MENU_ACT_GO_CREDITS) {
             ctx->app.current_page = PAGE_CREDITS;
@@ -64,12 +66,6 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
             ctx->app.current_page = PAGE_MENU;
         } else if (act == SETTINGS_ACT_RESIZED) {
             relayout_all_pages(ctx);
-        }
-        /* 音量/静音改变时把设置推给音频通道 */
-        if (msg->message == WM_LBUTTONUP || act != SETTINGS_ACT_NONE) {
-            sound_apply_settings(ctx->app.settings.music_volume,
-                                 ctx->app.settings.sfx_volume,
-                                 ctx->app.settings.muted);
         }
         break;
     }
@@ -104,12 +100,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     ctx.app.win_w = 1280;
     ctx.app.win_h = 720;
 
-    ctx.app.settings.music_volume = 70;
-    ctx.app.settings.sfx_volume = 80;
-    ctx.app.settings.muted = 0;
-    ctx.app.settings.anim_quality = 0;
-    ctx.app.settings.screen_mode = UI_SCREEN_WINDOWED;
-    ctx.app.settings.resolution_idx = 0;
+    settings_store_load(&ctx.app.settings);
 
     strncpy(ctx.app.lan.nick, "Player", DDZ_NICK_LEN - 1);
     strncpy(ctx.app.lan.host_ip, "127.0.0.1", sizeof(ctx.app.lan.host_ip) - 1);
@@ -120,10 +111,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     SetWindowTextW(GetHWnd(), L"斗地主 EasyX 客户端 (dev-backup)");
     BeginBatchDraw();
 
-    sound_init();
+    if (ctx.app.settings.screen_mode != UI_SCREEN_WINDOWED) {
+        ui_apply_screen_mode(ctx.app.settings.screen_mode, 1280, 720,
+                             &ctx.app.win_w, &ctx.app.win_h);
+    }
+
     sound_apply_settings(ctx.app.settings.music_volume,
                          ctx.app.settings.sfx_volume,
                          ctx.app.settings.muted);
+    sound_init();
 
     page_menu_init(&ctx.menu, &ctx.app);
     page_settings_init(&ctx.settings, &ctx.app);
@@ -159,6 +155,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     page_game_stop(&ctx.game, &ctx.app);
+    settings_store_save(&ctx.app.settings);
     sound_shutdown();
     EndBatchDraw();
     closegraph();

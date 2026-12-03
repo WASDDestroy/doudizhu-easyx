@@ -1,12 +1,17 @@
 #ifndef DDZ_GUI_SOUND_H
 #define DDZ_GUI_SOUND_H
 
+#include <stdint.h>
+
 /*
  * 客户端音频通道：循环背景音乐 + 牌局音效。
  *
  * 声音数据全部以 WAVE 资源的形式内嵌进 exe（见 src/gui/resource.rc 与
  * src/gui/sounds/），运行时不依赖外部文件。音量来自 AppSettings，由调用方
  * 在设置变化时通过 sound_apply_settings() 推送进来。
+ *
+ * 音乐与音效均在软件层按独立增益缩放 16-bit PCM 样本后再送入 waveOut，
+ * 避免 Windows 下 waveOutSetVolume 修改整个进程会话音量导致双通道互相覆盖。
  */
 
 typedef enum {
@@ -32,8 +37,19 @@ void sound_init(void);
 /* 停止 BGM、释放所有播放句柄。 */
 void sound_shutdown(void);
 
-/* 音量范围 0..100；muted 非 0 时整体静音（BGM 暂停、音效不再触发）。 */
+/* 音量范围 0..100；muted 非 0 时整体静音（BGM 输出静音帧、音效停止且不再触发）。 */
 void sound_apply_settings(int music_volume, int sfx_volume, int muted);
+
+/* 读取当前生效的音乐音量、音效音量与静音状态。 */
+int  sound_get_music_volume(void);
+int  sound_get_sfx_volume(void);
+int  sound_is_muted(void);
+
+/* 0..100 音量百分比映射为 Q15 定点增益 (0..32768)。 */
+int  sound_volume_to_gain_q15(int percent);
+
+/* 使用 Q15 增益缩放 16-bit PCM 样本（支持 dst == src 原地缩放）。 */
+void sound_scale_pcm16(int16_t* dst, const int16_t* src, int sample_count, int gain_q15);
 
 /* 异步播放一个音效；静音、音量为 0 或音频不可用时静默返回。 */
 void sound_play(SoundId id);

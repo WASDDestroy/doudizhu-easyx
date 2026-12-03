@@ -23,9 +23,13 @@ typedef struct {
     WidgetDropdown dd_screen_mode;
     WidgetDropdown dd_resolution;
     WidgetButton   btn_back;
+    DWORD          last_sfx_preview_ms;
+    int            sfx_preview_dirty;
+    int            settings_dirty;
 } PageSettings;
 
 void           page_settings_init(PageSettings* ps, AppState* app);
+void           page_settings_sync(PageSettings* ps, const AppState* app);
 void           page_settings_layout(PageSettings* ps, int win_w, int win_h);
 SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMessage* msg);
 void           page_settings_draw(const PageSettings* ps, const AppState* app);

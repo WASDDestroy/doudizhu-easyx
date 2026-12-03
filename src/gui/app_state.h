@@ -5,6 +5,7 @@
 #include "ddz_server.h"
 #include "ddz_client.h"
 #include "ui_common.h"
+#include "settings_store.h"
 
 typedef enum {
     PAGE_MENU     = 0,
@@ -12,15 +13,6 @@ typedef enum {
     PAGE_CREDITS  = 2,
     PAGE_GAME     = 3
 } PageId;
-
-typedef struct {
-    int music_volume;    /* 0..100 */
-    int sfx_volume;      /* 0..100 */
-    int muted;           /* 0 or 1 */
-    int anim_quality;    /* 0..3 placeholder */
-    int screen_mode;     /* UiScreenMode */
-    int resolution_idx;  /* 0..3 placeholder */
-} AppSettings;
 
 typedef struct {
     char nick[DDZ_NICK_LEN];

@@ -3,15 +3,21 @@
 
 #include <windows.h>
 #include <mmsystem.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
  * 所有声音都编译成 WAVE 资源，exe 单文件即可发声。
- * BGM 走一个常驻的 waveOut 循环播放；音效走一个小句柄池，
- * 这样每路声音都能有自己的音量，互不打断。
+ * BGM 走独立流式缓冲线程（每块 512 采样 ≈ 23ms @22050Hz）并在软件层对
+ * 16-bit PCM 做平滑增益缩放；音效走独立槽位池，写入前先按 sfx 增益缩放
+ * 样本，彻底隔离背景音乐与音效音量，不使用会污染进程音量的 waveOutSetVolume。
  */
 
-#define SFX_SLOTS 6
+#define SFX_SLOTS       6
+#define BGM_BUF_COUNT   4
+#define BGM_BUF_SAMPLES 512
+#define GAIN_Q15_ONE    32768
 
 typedef struct {
     const BYTE*   data;
@@ -21,10 +27,15 @@ typedef struct {
 } WaveClip;
 
 typedef struct {
-    HWAVEOUT  out;
-    WAVEHDR   hdr;
-    int       in_use;
-    DWORD     started_ms;
+    HWAVEOUT       out;
+    WAVEHDR        hdr;
+    WAVEFORMATEX   fmt;
+    int            fmt_valid;
+    unsigned char* pcm_buf;
+    DWORD          pcm_cap;
+    int            hdr_prepared;
+    int            in_use;
+    DWORD          started_ms;
 } SfxSlot;
 
 static const int k_sound_ids[SND_COUNT] = {
@@ -38,16 +49,33 @@ static WaveClip g_clips[SND_COUNT];
 static WaveClip g_bgm;
 
 static HWAVEOUT g_bgm_out;
-static WAVEHDR  g_bgm_hdr;
+static WAVEHDR  g_bgm_hdrs[BGM_BUF_COUNT];
+static int      g_bgm_hdr_prepared[BGM_BUF_COUNT];
+static int16_t  g_bgm_pcm[BGM_BUF_COUNT][BGM_BUF_SAMPLES];
+static DWORD    g_bgm_pos;
+static int      g_bgm_cur_gain;
+static HANDLE   g_bgm_event;
+static HANDLE   g_bgm_stop_event;
+static HANDLE   g_bgm_thread;
 static int      g_bgm_started;
 
 static SfxSlot  g_slots[SFX_SLOTS];
 
-static int      g_ready;
-static int      g_device_failed;
-static int      g_music_volume = 70;
-static int      g_sfx_volume   = 80;
-static int      g_muted;
+static CRITICAL_SECTION g_audio_cs;
+static int              g_cs_inited;
+static int              g_ready;
+static int              g_device_failed;
+static int              g_music_volume = 70;
+static int              g_sfx_volume   = 80;
+static int              g_muted;
+
+static void ensure_cs(void)
+{
+    if (!g_cs_inited) {
+        InitializeCriticalSection(&g_audio_cs);
+        g_cs_inited = 1;
+    }
+}
 
 static int clamp_volume(int v)
 {
@@ -56,11 +84,54 @@ static int clamp_volume(int v)
     return v;
 }
 
-/* 0..100 -> waveOut 的 16 位左右声道音量 */
-static DWORD volume_amp(int percent)
+int sound_volume_to_gain_q15(int percent)
 {
-    DWORD v = (DWORD)(clamp_volume(percent) * 0xFFFF / 100);
-    return (v << 16) | v;
+    int p = clamp_volume(percent);
+    int g;
+    if (p <= 0) return 0;
+    g = (p * p * GAIN_Q15_ONE) / 10000;
+    if (g < 1) g = 1;
+    if (g > GAIN_Q15_ONE) g = GAIN_Q15_ONE;
+    return g;
+}
+
+void sound_scale_pcm16(int16_t* dst, const int16_t* src, int sample_count, int gain_q15)
+{
+    int i;
+    if (!dst || !src || sample_count <= 0) return;
+    if (gain_q15 <= 0) {
+        memset(dst, 0, (size_t)sample_count * sizeof(int16_t));
+        return;
+    }
+    if (gain_q15 >= GAIN_Q15_ONE) {
+        if (dst != src) {
+            memcpy(dst, src, (size_t)sample_count * sizeof(int16_t));
+        }
+        return;
+    }
+    for (i = 0; i < sample_count; ++i) {
+        int32_t v = ((int32_t)src[i] * (int32_t)gain_q15) / GAIN_Q15_ONE;
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        dst[i] = (int16_t)v;
+    }
+}
+
+static int read_music_target_gain(void)
+{
+    int mv;
+    int muted;
+    if (g_cs_inited) {
+        EnterCriticalSection(&g_audio_cs);
+        mv = g_music_volume;
+        muted = g_muted;
+        LeaveCriticalSection(&g_audio_cs);
+    } else {
+        mv = g_music_volume;
+        muted = g_muted;
+    }
+    if (muted || mv <= 0) return 0;
+    return sound_volume_to_gain_q15(mv);
 }
 
 /*
@@ -110,44 +181,157 @@ static int load_wave_clip(int id, WaveClip* clip)
     return 1;
 }
 
+static void fill_bgm_buffer(int idx)
+{
+    int target_gain = read_music_target_gain();
+    int start_gain = g_bgm_cur_gain;
+    int delta = target_gain - start_gain;
+    int i;
+
+    for (i = 0; i < BGM_BUF_SAMPLES; ++i) {
+        int16_t sample = 0;
+        int gain;
+
+        if (g_bgm_pos + 2 > g_bgm.size) {
+            g_bgm_pos = 0;
+        }
+        if (g_bgm_pos + 2 <= g_bgm.size) {
+            memcpy(&sample, g_bgm.data + g_bgm_pos, 2);
+            g_bgm_pos += 2;
+        }
+
+        gain = start_gain + (delta * (i + 1)) / BGM_BUF_SAMPLES;
+        if (gain <= 0) {
+            g_bgm_pcm[idx][i] = 0;
+        } else if (gain >= GAIN_Q15_ONE) {
+            g_bgm_pcm[idx][i] = sample;
+        } else {
+            int32_t v = ((int32_t)sample * (int32_t)gain) / GAIN_Q15_ONE;
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            g_bgm_pcm[idx][i] = (int16_t)v;
+        }
+    }
+    g_bgm_cur_gain = target_gain;
+}
+
+static DWORD WINAPI bgm_thread_proc(LPVOID param)
+{
+    HANDLE handles[2];
+    int i;
+    (void)param;
+
+    handles[0] = g_bgm_stop_event;
+    handles[1] = g_bgm_event;
+
+    for (;;) {
+        DWORD wr = WaitForMultipleObjects(2, handles, 0, 50);
+        if (wr == WAIT_OBJECT_0) break;
+        if (!g_bgm_out) break;
+
+        for (i = 0; i < BGM_BUF_COUNT; ++i) {
+            if (g_bgm_hdr_prepared[i] && (g_bgm_hdrs[i].dwFlags & WHDR_DONE)) {
+                fill_bgm_buffer(i);
+                g_bgm_hdrs[i].dwFlags &= ~(DWORD)WHDR_DONE;
+                waveOutWrite(g_bgm_out, &g_bgm_hdrs[i], sizeof(WAVEHDR));
+            }
+        }
+    }
+    return 0;
+}
+
+static void cleanup_bgm_handles(void)
+{
+    int i;
+
+    if (g_bgm_out) {
+        waveOutReset(g_bgm_out);
+        for (i = 0; i < BGM_BUF_COUNT; ++i) {
+            if (g_bgm_hdr_prepared[i]) {
+                waveOutUnprepareHeader(g_bgm_out, &g_bgm_hdrs[i], sizeof(WAVEHDR));
+                g_bgm_hdr_prepared[i] = 0;
+            }
+        }
+        waveOutClose(g_bgm_out);
+        g_bgm_out = NULL;
+    }
+    if (g_bgm_event) {
+        CloseHandle(g_bgm_event);
+        g_bgm_event = NULL;
+    }
+    if (g_bgm_stop_event) {
+        CloseHandle(g_bgm_stop_event);
+        g_bgm_stop_event = NULL;
+    }
+    g_bgm_started = 0;
+}
+
 static void start_bgm(void)
 {
-    if (!g_bgm.loaded || g_bgm_started) return;
+    int i;
 
-    if (waveOutOpen(&g_bgm_out, WAVE_MAPPER, &g_bgm.fmt, 0, 0, CALLBACK_NULL)
-        != MMSYSERR_NOERROR) {
-        g_bgm_out = NULL;
+    if (!g_bgm.loaded || g_bgm_started) return;
+    if (g_bgm.fmt.wFormatTag != WAVE_FORMAT_PCM || g_bgm.fmt.wBitsPerSample != 16) return;
+    if (g_bgm.size < 2) return;
+
+    g_bgm_event = CreateEventA(NULL, 0, 0, NULL);
+    g_bgm_stop_event = CreateEventA(NULL, 1, 0, NULL);
+    if (!g_bgm_event || !g_bgm_stop_event) {
+        cleanup_bgm_handles();
         g_device_failed = 1;
         return;
     }
 
-    memset(&g_bgm_hdr, 0, sizeof(g_bgm_hdr));
-    g_bgm_hdr.lpData = (LPSTR)g_bgm.data;
-    g_bgm_hdr.dwBufferLength = g_bgm.size;
-    g_bgm_hdr.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP;
-    g_bgm_hdr.dwLoops = 0xFFFFFFFFu;
-
-    if (waveOutPrepareHeader(g_bgm_out, &g_bgm_hdr, sizeof(g_bgm_hdr)) != MMSYSERR_NOERROR
-        || waveOutWrite(g_bgm_out, &g_bgm_hdr, sizeof(g_bgm_hdr)) != MMSYSERR_NOERROR) {
-        waveOutClose(g_bgm_out);
+    if (waveOutOpen(&g_bgm_out, WAVE_MAPPER, &g_bgm.fmt,
+                    (DWORD_PTR)g_bgm_event, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
         g_bgm_out = NULL;
+        cleanup_bgm_handles();
+        g_device_failed = 1;
+        return;
+    }
+
+    g_bgm_pos = 0;
+    g_bgm_cur_gain = read_music_target_gain();
+
+    for (i = 0; i < BGM_BUF_COUNT; ++i) {
+        fill_bgm_buffer(i);
+        memset(&g_bgm_hdrs[i], 0, sizeof(WAVEHDR));
+        g_bgm_hdrs[i].lpData = (LPSTR)g_bgm_pcm[i];
+        g_bgm_hdrs[i].dwBufferLength = (DWORD)(BGM_BUF_SAMPLES * sizeof(int16_t));
+        if (waveOutPrepareHeader(g_bgm_out, &g_bgm_hdrs[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            cleanup_bgm_handles();
+            g_device_failed = 1;
+            return;
+        }
+        g_bgm_hdr_prepared[i] = 1;
+        if (waveOutWrite(g_bgm_out, &g_bgm_hdrs[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            cleanup_bgm_handles();
+            g_device_failed = 1;
+            return;
+        }
+    }
+
+    g_bgm_thread = CreateThread(NULL, 0, bgm_thread_proc, NULL, 0, NULL);
+    if (!g_bgm_thread) {
+        cleanup_bgm_handles();
         g_device_failed = 1;
         return;
     }
 
     g_bgm_started = 1;
-    waveOutSetVolume(g_bgm_out, volume_amp(g_music_volume));
-    if (g_muted || g_music_volume == 0) waveOutPause(g_bgm_out);
 }
 
 static void stop_bgm(void)
 {
-    if (!g_bgm_out) return;
-    waveOutReset(g_bgm_out);
-    waveOutUnprepareHeader(g_bgm_out, &g_bgm_hdr, sizeof(g_bgm_hdr));
-    waveOutClose(g_bgm_out);
-    g_bgm_out = NULL;
-    g_bgm_started = 0;
+    if (g_bgm_stop_event) {
+        SetEvent(g_bgm_stop_event);
+    }
+    if (g_bgm_thread) {
+        WaitForSingleObject(g_bgm_thread, 2000);
+        CloseHandle(g_bgm_thread);
+        g_bgm_thread = NULL;
+    }
+    cleanup_bgm_handles();
 }
 
 void sound_init(void)
@@ -155,6 +339,9 @@ void sound_init(void)
     int i;
 
     if (g_ready) return;
+
+    ensure_cs();
+    g_device_failed = 0;
 
     for (i = 0; i < SND_COUNT; ++i) {
         load_wave_clip(k_sound_ids[i], &g_clips[i]);
@@ -175,35 +362,91 @@ void sound_shutdown(void)
         SfxSlot* s = &g_slots[i];
         if (s->out) {
             waveOutReset(s->out);
-            waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+            if (s->hdr_prepared) {
+                waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+                s->hdr_prepared = 0;
+            }
             waveOutClose(s->out);
         }
+        free(s->pcm_buf);
         memset(s, 0, sizeof(*s));
     }
 
+    if (g_cs_inited) {
+        DeleteCriticalSection(&g_audio_cs);
+        g_cs_inited = 0;
+    }
+
     g_ready = 0;
+    g_device_failed = 0;
 }
 
 void sound_apply_settings(int music_volume, int sfx_volume, int muted)
 {
+    int mv = clamp_volume(music_volume);
+    int sv = clamp_volume(sfx_volume);
+    int m = muted ? 1 : 0;
     int i;
 
-    g_music_volume = clamp_volume(music_volume);
-    g_sfx_volume   = clamp_volume(sfx_volume);
-    g_muted        = muted ? 1 : 0;
+    ensure_cs();
+    EnterCriticalSection(&g_audio_cs);
+    g_music_volume = mv;
+    g_sfx_volume   = sv;
+    g_muted        = m;
+    LeaveCriticalSection(&g_audio_cs);
 
-    if (g_bgm_out) {
-        waveOutSetVolume(g_bgm_out, volume_amp(g_music_volume));
-        if (g_muted || g_music_volume == 0) waveOutPause(g_bgm_out);
-        else waveOutRestart(g_bgm_out);
-    }
-
-    for (i = 0; i < SFX_SLOTS; ++i) {
-        SfxSlot* s = &g_slots[i];
-        if (s->in_use && s->out) {
-            waveOutSetVolume(s->out, g_muted ? 0 : volume_amp(g_sfx_volume));
+    if (m || sv == 0) {
+        for (i = 0; i < SFX_SLOTS; ++i) {
+            SfxSlot* s = &g_slots[i];
+            if (s->in_use && s->out) {
+                waveOutReset(s->out);
+                if (s->hdr_prepared) {
+                    waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+                    s->hdr_prepared = 0;
+                }
+                s->in_use = 0;
+            }
         }
     }
+}
+
+int sound_get_music_volume(void)
+{
+    int v;
+    if (g_cs_inited) {
+        EnterCriticalSection(&g_audio_cs);
+        v = g_music_volume;
+        LeaveCriticalSection(&g_audio_cs);
+    } else {
+        v = g_music_volume;
+    }
+    return v;
+}
+
+int sound_get_sfx_volume(void)
+{
+    int v;
+    if (g_cs_inited) {
+        EnterCriticalSection(&g_audio_cs);
+        v = g_sfx_volume;
+        LeaveCriticalSection(&g_audio_cs);
+    } else {
+        v = g_sfx_volume;
+    }
+    return v;
+}
+
+int sound_is_muted(void)
+{
+    int m;
+    if (g_cs_inited) {
+        EnterCriticalSection(&g_audio_cs);
+        m = g_muted;
+        LeaveCriticalSection(&g_audio_cs);
+    } else {
+        m = g_muted;
+    }
+    return m;
 }
 
 static SfxSlot* pick_slot(void)
@@ -231,35 +474,81 @@ void sound_play(SoundId id)
 {
     WaveClip* clip;
     SfxSlot*  s;
+    int       sfx_vol;
+    int       muted;
+
+    if (g_cs_inited) {
+        EnterCriticalSection(&g_audio_cs);
+        sfx_vol = g_sfx_volume;
+        muted = g_muted;
+        LeaveCriticalSection(&g_audio_cs);
+    } else {
+        sfx_vol = g_sfx_volume;
+        muted = g_muted;
+    }
 
     if (!g_ready || g_device_failed) return;
-    if (g_muted || g_sfx_volume == 0) return;
+    if (muted || sfx_vol <= 0) return;
     if ((int)id < 0 || (int)id >= SND_COUNT) return;
 
     clip = &g_clips[id];
-    if (!clip->loaded || !clip->data) return;
+    if (!clip->loaded || !clip->data || clip->size == 0) return;
 
     s = pick_slot();
     if (s->out) {
         waveOutReset(s->out);
-        waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
-    } else if (waveOutOpen(&s->out, WAVE_MAPPER, &clip->fmt, 0, 0, CALLBACK_NULL)
-               != MMSYSERR_NOERROR) {
-        s->out = NULL;
-        g_device_failed = 1;
-        return;
+        if (s->hdr_prepared) {
+            waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+            s->hdr_prepared = 0;
+        }
+        if (!s->fmt_valid || memcmp(&s->fmt, &clip->fmt, sizeof(WAVEFORMATEX)) != 0) {
+            waveOutClose(s->out);
+            s->out = NULL;
+            s->fmt_valid = 0;
+        }
+    }
+
+    if (!s->out) {
+        if (waveOutOpen(&s->out, WAVE_MAPPER, &clip->fmt, 0, 0, CALLBACK_NULL)
+            != MMSYSERR_NOERROR) {
+            s->out = NULL;
+            s->fmt_valid = 0;
+            g_device_failed = 1;
+            return;
+        }
+        s->fmt = clip->fmt;
+        s->fmt_valid = 1;
+    }
+
+    if (s->pcm_cap < clip->size) {
+        unsigned char* nb = (unsigned char*)realloc(s->pcm_buf, clip->size);
+        if (!nb) return;
+        s->pcm_buf = nb;
+        s->pcm_cap = clip->size;
+    }
+    memcpy(s->pcm_buf, clip->data, clip->size);
+    if (clip->fmt.wFormatTag == WAVE_FORMAT_PCM && clip->fmt.wBitsPerSample == 16) {
+        int gain_q15 = sound_volume_to_gain_q15(sfx_vol);
+        sound_scale_pcm16((int16_t*)s->pcm_buf, (const int16_t*)s->pcm_buf,
+                          (int)(clip->size / 2), gain_q15);
     }
 
     memset(&s->hdr, 0, sizeof(s->hdr));
-    s->hdr.lpData = (LPSTR)clip->data;
+    s->hdr.lpData = (LPSTR)s->pcm_buf;
     s->hdr.dwBufferLength = clip->size;
 
-    if (waveOutPrepareHeader(s->out, &s->hdr, sizeof(s->hdr)) != MMSYSERR_NOERROR
-        || waveOutWrite(s->out, &s->hdr, sizeof(s->hdr)) != MMSYSERR_NOERROR) {
+    if (waveOutPrepareHeader(s->out, &s->hdr, sizeof(s->hdr)) != MMSYSERR_NOERROR) {
+        return;
+    }
+    s->hdr_prepared = 1;
+
+    if (waveOutWrite(s->out, &s->hdr, sizeof(s->hdr)) != MMSYSERR_NOERROR) {
+        waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+        s->hdr_prepared = 0;
+        s->in_use = 0;
         return;
     }
 
-    waveOutSetVolume(s->out, volume_amp(g_sfx_volume));
     s->in_use = 1;
     s->started_ms = GetTickCount();
 }
@@ -272,6 +561,10 @@ void sound_update(void)
         SfxSlot* s = &g_slots[i];
         if (!s->in_use || !s->out) continue;
         if (s->hdr.dwFlags & WHDR_DONE) {
+            if (s->hdr_prepared) {
+                waveOutUnprepareHeader(s->out, &s->hdr, sizeof(s->hdr));
+                s->hdr_prepared = 0;
+            }
             s->in_use = 0;
         }
     }
