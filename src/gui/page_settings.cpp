@@ -374,6 +374,7 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->sld_sfx.value = clamp_range(app->settings.sfx_volume, 0, 100);
     ps->chk_mute.checked = app->settings.muted ? 1 : 0;
     ps->chk_anim.checked = app->settings.anim_enabled ? 1 : 0;
+    widget_button_set_anim_enabled(app->settings.anim_enabled);
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
     refresh_monitor_dropdown(ps, app);
     ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
@@ -423,6 +424,7 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             break;
         case ID_SET_ANIM:
             app->settings.anim_enabled = ps->chk_anim.checked ? 1 : 0;
+            widget_button_set_anim_enabled(app->settings.anim_enabled);
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
             break;

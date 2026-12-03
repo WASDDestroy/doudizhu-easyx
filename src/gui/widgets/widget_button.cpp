@@ -4,6 +4,18 @@
 
 #define BTN_HOVER_ANIM_MS 120
 
+static int g_button_anim_enabled = 1;
+
+void widget_button_set_anim_enabled(int enabled)
+{
+    g_button_anim_enabled = enabled ? 1 : 0;
+}
+
+int widget_button_get_anim_enabled(void)
+{
+    return g_button_anim_enabled;
+}
+
 static float button_eval_hover_t(const WidgetButton* b, DWORD now)
 {
     float target;
@@ -31,6 +43,13 @@ static void button_set_hovered(WidgetButton* b, int new_hovered)
     DWORD now;
     new_hovered = new_hovered ? 1 : 0;
     if (!b || b->hovered == new_hovered) return;
+
+    if (!g_button_anim_enabled) {
+        b->hover_start_t = new_hovered ? 1.0f : 0.0f;
+        b->hover_change_tick = 0;
+        b->hovered = new_hovered;
+        return;
+    }
 
     now = GetTickCount();
     b->hover_start_t = button_eval_hover_t(b, now);
@@ -238,55 +257,84 @@ void widget_button_draw(const WidgetButton* b)
 {
     COLORREF fill;
     COLORREF text_col;
-    float hover_t;
-    float scale_t;
-    float max_gx, max_gy;
-    int gx, gy;
     UiRect draw_r;
     float glow_alpha;
     int font_h;
 
     if (!b || !b->visible) return;
 
-    hover_t = button_eval_hover_t(b, GetTickCount());
-    scale_t = (b->enabled && b->pressed) ? (hover_t * 0.35f) : hover_t;
-
-    max_gx = (float)b->rect.w * 0.020f;
-    if (max_gx < 3.0f) max_gx = 3.0f;
-    if (max_gx > 6.0f) max_gx = 6.0f;
-
-    max_gy = (float)b->rect.h * 0.060f;
-    if (max_gy < 2.0f) max_gy = 2.0f;
-    if (max_gy > 3.0f) max_gy = 3.0f;
-
-    gx = (int)(max_gx * scale_t + 0.5f);
-    gy = (int)(max_gy * scale_t + 0.5f);
-    draw_r = ui_rect_make(b->rect.x - gx, b->rect.y - gy,
-                          b->rect.w + gx * 2, b->rect.h + gy * 2);
-
-    if (!b->enabled) {
-        fill = UI_COL_BTN_DISABLED;
-        text_col = RGB(112, 122, 138);
-    } else if (b->primary) {
-        fill = b->pressed ? UI_COL_PRIMARY_PRESS
-                          : button_lerp_color(UI_COL_PRIMARY_BTN, UI_COL_PRIMARY_HOVER, hover_t);
-        text_col = UI_COL_TEXT;
-    } else {
-        fill = b->pressed ? UI_COL_BTN_PRESS
-                          : button_lerp_color(UI_COL_BTN, UI_COL_BTN_HOVER, hover_t);
-        text_col = UI_COL_TEXT;
-    }
-
-    if (b->enabled && b->has_hover_pos && hover_t > 0.001f) {
-        float peak = b->pressed ? 0.12f : (b->primary ? 0.24f : 0.26f);
-        glow_alpha = peak * hover_t;
-    } else {
+    if (!g_button_anim_enabled) {
+        draw_r = b->rect;
         glow_alpha = 0.0f;
+        font_h = (b->rect.h >= 44) ? 20 : 17;
+
+        if (!b->enabled) {
+            fill = UI_COL_BTN_DISABLED;
+            text_col = RGB(112, 122, 138);
+        } else if (b->primary) {
+            if (b->pressed) fill = UI_COL_PRIMARY_PRESS;
+            else if (b->hovered) fill = UI_COL_PRIMARY_HOVER;
+            else fill = UI_COL_PRIMARY_BTN;
+            text_col = UI_COL_TEXT;
+        } else {
+            if (b->pressed) fill = UI_COL_BTN_PRESS;
+            else if (b->hovered) fill = UI_COL_BTN_HOVER;
+            else fill = UI_COL_BTN;
+            text_col = UI_COL_TEXT;
+        }
+
+        button_draw_surface(&draw_r, fill, 0, 0, glow_alpha);
+        ui_draw_text_rect(&draw_r, b->label, text_col, font_h, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        return;
     }
 
-    button_draw_surface(&draw_r, fill, b->hover_x, b->hover_y, glow_alpha);
+    {
+        float hover_t;
+        float scale_t;
+        float max_gx, max_gy;
+        int gx, gy;
 
-    font_h = ((b->rect.h >= 44) ? 20 : 17) + ((scale_t > 0.5f) ? 1 : 0);
-    ui_draw_text_rect(&draw_r, b->label, text_col, font_h, 1,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        hover_t = button_eval_hover_t(b, GetTickCount());
+        scale_t = (b->enabled && b->pressed) ? (hover_t * 0.35f) : hover_t;
+
+        max_gx = (float)b->rect.w * 0.020f;
+        if (max_gx < 3.0f) max_gx = 3.0f;
+        if (max_gx > 6.0f) max_gx = 6.0f;
+
+        max_gy = (float)b->rect.h * 0.060f;
+        if (max_gy < 2.0f) max_gy = 2.0f;
+        if (max_gy > 3.0f) max_gy = 3.0f;
+
+        gx = (int)(max_gx * scale_t + 0.5f);
+        gy = (int)(max_gy * scale_t + 0.5f);
+        draw_r = ui_rect_make(b->rect.x - gx, b->rect.y - gy,
+                              b->rect.w + gx * 2, b->rect.h + gy * 2);
+
+        if (!b->enabled) {
+            fill = UI_COL_BTN_DISABLED;
+            text_col = RGB(112, 122, 138);
+        } else if (b->primary) {
+            fill = b->pressed ? UI_COL_PRIMARY_PRESS
+                              : button_lerp_color(UI_COL_PRIMARY_BTN, UI_COL_PRIMARY_HOVER, hover_t);
+            text_col = UI_COL_TEXT;
+        } else {
+            fill = b->pressed ? UI_COL_BTN_PRESS
+                              : button_lerp_color(UI_COL_BTN, UI_COL_BTN_HOVER, hover_t);
+            text_col = UI_COL_TEXT;
+        }
+
+        if (b->enabled && b->has_hover_pos && hover_t > 0.001f) {
+            float peak = b->pressed ? 0.12f : (b->primary ? 0.24f : 0.26f);
+            glow_alpha = peak * hover_t;
+        } else {
+            glow_alpha = 0.0f;
+        }
+
+        button_draw_surface(&draw_r, fill, b->hover_x, b->hover_y, glow_alpha);
+
+        font_h = ((b->rect.h >= 44) ? 20 : 17) + ((scale_t > 0.5f) ? 1 : 0);
+        ui_draw_text_rect(&draw_r, b->label, text_col, font_h, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }

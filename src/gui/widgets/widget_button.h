@@ -22,5 +22,7 @@ void widget_button_init(WidgetButton* b, UiRect rect, const wchar_t* label, int 
 void widget_button_set_label(WidgetButton* b, const wchar_t* label);
 int  widget_button_handle(WidgetButton* b, const ExMessage* msg);
 void widget_button_draw(const WidgetButton* b);
+void widget_button_set_anim_enabled(int enabled);
+int  widget_button_get_anim_enabled(void);
 
 #endif /* DDZ_WIDGETS_BUTTON_H */
