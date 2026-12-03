@@ -113,10 +113,37 @@ static void hand_update_bomb_state(WidgetHand* h)
     }
 }
 
+static void hand_reset_drag(WidgetHand* h)
+{
+    if (!h) return;
+    h->dragging = 0;
+    h->drag_last_idx = -1;
+    h->drag_start_idx = -1;
+}
+
+static int hand_hit_test(const WidgetHand* h, int px, int py)
+{
+    int x0, cy, cw, ch, step;
+    int i;
+
+    if (!h || h->count <= 0) return -1;
+
+    hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
+    /* Hit-test right-to-left so the topmost overlapping card receives the hit */
+    for (i = h->count - 1; i >= 0; --i) {
+        UiRect r = ui_rect_make(x0 + i * step, cy - hand_card_lift(h, i), cw, ch);
+        if (ui_rect_contains(&r, px, py)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 void widget_hand_init(WidgetHand* h, UiRect area)
 {
     if (!h) return;
     memset(h, 0, sizeof(*h));
+    hand_reset_drag(h);
     h->area = area;
     h->sort_mode = 0;
 }
@@ -144,6 +171,7 @@ void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
         h->lift[i] = 0.0f;
     }
     h->anim_tick = GetTickCount();
+    hand_reset_drag(h);
     hand_sort_internal(h);
     h->is_bomb_selected = 0;
     h->is_rocket_selected = 0;
@@ -155,6 +183,7 @@ void widget_hand_toggle_sort(WidgetHand* h)
     if (!h) return;
     h->sort_mode = !h->sort_mode;
     widget_hand_clear_selection(h);
+    hand_reset_drag(h);
     hand_sort_internal(h);
     /* 理牌后牌序变了, 旧的抬牌动画不能跟着下标走, 直接落回原位 */
     for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
@@ -217,23 +246,86 @@ int widget_hand_get_card_rect(const WidgetHand* h, int card_id, UiRect* out_rect
 
 int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 {
-    int x0, cy, cw, ch, step;
-    int i;
+    if (!h || !msg) return 0;
 
-    if (!h || !msg || h->count <= 0) return 0;
+    if (h->count <= 0) {
+        hand_reset_drag(h);
+        return 0;
+    }
 
     if (msg->message == WM_LBUTTONDOWN) {
-        hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
-        /* Hit-test right-to-left so the topmost overlapping card receives the click */
-        for (i = h->count - 1; i >= 0; --i) {
-            UiRect r = ui_rect_make(x0 + i * step, cy - hand_card_lift(h, i), cw, ch);
-            if (ui_rect_contains(&r, msg->x, msg->y)) {
-                h->selected[i] = !h->selected[i];
+        int idx = hand_hit_test(h, msg->x, msg->y);
+        h->dragging = 1;
+        h->drag_last_idx = idx;
+        h->drag_start_idx = idx;
+        h->drag_prev_x = msg->x;
+        h->drag_prev_y = msg->y;
+        if (idx >= 0) {
+            h->selected[idx] = !h->selected[idx];
+            hand_update_bomb_state(h);
+            return 1;
+        }
+        return 0;
+    }
+
+    if (msg->message == WM_MOUSEMOVE) {
+        if (!msg->lbutton) {
+            hand_reset_drag(h);
+            return 0;
+        }
+        if (h->dragging) {
+            int x0 = h->drag_prev_x;
+            int y0 = h->drag_prev_y;
+            int x1 = msg->x;
+            int y1 = msg->y;
+            int dx = x1 - x0;
+            int dy = y1 - y0;
+            int adx = (dx >= 0) ? dx : -dx;
+            int ady = (dy >= 0) ? dy : -dy;
+            int dist = (adx > ady) ? adx : ady;
+            int steps = (dist / 8) + 1;
+            int s;
+            int changed = 0;
+
+            for (s = 1; s <= steps; ++s) {
+                int sx = x0 + (dx * s) / steps;
+                int sy = y0 + (dy * s) / steps;
+                int idx = hand_hit_test(h, sx, sy);
+                if (idx != h->drag_last_idx) {
+                    h->drag_last_idx = idx;
+                    if (idx >= 0) {
+                        if (h->drag_start_idx >= 0 &&
+                            h->drag_start_idx < h->count &&
+                            h->drag_start_idx != idx) {
+                            if (!h->selected[h->drag_start_idx]) {
+                                h->selected[h->drag_start_idx] = 1;
+                                changed = 1;
+                            }
+                            h->drag_start_idx = -1;
+                        }
+                        if (!h->selected[idx]) {
+                            h->selected[idx] = 1;
+                            changed = 1;
+                        }
+                    }
+                }
+            }
+
+            h->drag_prev_x = x1;
+            h->drag_prev_y = y1;
+            if (changed) {
                 hand_update_bomb_state(h);
                 return 1;
             }
         }
+        return 0;
     }
+
+    if (msg->message == WM_LBUTTONUP) {
+        hand_reset_drag(h);
+        return 0;
+    }
+
     return 0;
 }
 

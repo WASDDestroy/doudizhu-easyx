@@ -14,6 +14,11 @@ typedef struct {
     int    is_rocket_selected;
     float  lift[DDZ_MAX_HAND]; /* 当前上移像素(动画状态), 0 = 平放在手牌区 */
     DWORD  anim_tick;          /* 上一帧动画时间戳(毫秒) */
+    int    dragging;           /* 左键是否处于按下滑动选牌状态 */
+    int    drag_last_idx;      /* 滑动过程中最近一次命中的牌下标, -1 表示无 */
+    int    drag_start_idx;     /* 按下左键时命中的牌下标, -1 表示无 */
+    int    drag_prev_x;        /* 上一次鼠标采样 X */
+    int    drag_prev_y;        /* 上一次鼠标采样 Y */
 } WidgetHand;
 
 void widget_hand_init(WidgetHand* h, UiRect area);
