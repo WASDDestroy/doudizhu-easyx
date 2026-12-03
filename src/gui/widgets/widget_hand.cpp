@@ -6,14 +6,28 @@
 
 /* 选中的牌向上平移约牌长的三分之一, 模拟"被手推出牌堆"的动作 */
 #define HAND_LIFT_RATIO 3
+/* 未选中的牌悬停向上浮起牌高的八分之一 */
+#define HAND_HOVER_LIFT_RATIO 8
 /* 抬牌动画时间常数(毫秒): 越小越跟手, 越大越柔和 */
 #define HAND_LIFT_TAU   45
+/* 悬停高光渐显/渐隐时间常数(毫秒) */
+#define HAND_HOVER_GLOW_TAU 40
 
 static int hand_lift_distance(int card_h)
 {
     int d = card_h / HAND_LIFT_RATIO;
     if (d < 8) d = 8;
     if (d > card_h - 8) d = card_h - 8;
+    if (d < 0) d = 0;
+    return d;
+}
+
+static int hand_hover_lift_distance(int card_h)
+{
+    int d = (card_h + HAND_HOVER_LIFT_RATIO / 2) / HAND_HOVER_LIFT_RATIO;
+    int max_d = hand_lift_distance(card_h);
+    if (d < 4) d = 4;
+    if (d > max_d) d = max_d;
     if (d < 0) d = 0;
     return d;
 }
@@ -139,6 +153,16 @@ static void hand_reset_drag(WidgetHand* h)
     memset(h->drag_toggled, 0, sizeof(h->drag_toggled));
 }
 
+static void hand_reset_hover(WidgetHand* h)
+{
+    if (!h) return;
+    h->hover_idx = -1;
+    h->has_mouse_pos = 0;
+    memset(h->hover_alpha, 0, sizeof(h->hover_alpha));
+    memset(h->hover_x, 0, sizeof(h->hover_x));
+    memset(h->hover_y, 0, sizeof(h->hover_y));
+}
+
 static int hand_hit_test(const WidgetHand* h, int px, int py)
 {
     int x0, cy, cw, ch, step;
@@ -149,7 +173,9 @@ static int hand_hit_test(const WidgetHand* h, int px, int py)
     hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
     /* Hit-test right-to-left so the topmost overlapping card receives the hit */
     for (i = h->count - 1; i >= 0; --i) {
-        UiRect r = ui_rect_make(x0 + i * step, cy - hand_card_lift(h, i), cw, ch);
+        int lift = hand_card_lift(h, i);
+        int rect_h = (h->anim_enabled && i == h->hover_idx && !h->selected[i]) ? (ch + lift) : ch;
+        UiRect r = ui_rect_make(x0 + i * step, cy - lift, cw, rect_h);
         if (ui_rect_contains(&r, px, py)) {
             return i;
         }
@@ -157,11 +183,31 @@ static int hand_hit_test(const WidgetHand* h, int px, int py)
     return -1;
 }
 
+static void hand_update_hover(WidgetHand* h, int mx, int my)
+{
+    int idx;
+    if (!h) return;
+    h->last_mouse_x = mx;
+    h->last_mouse_y = my;
+    h->has_mouse_pos = 1;
+    if (!h->anim_enabled || h->count <= 0) {
+        h->hover_idx = -1;
+        return;
+    }
+    idx = hand_hit_test(h, mx, my);
+    h->hover_idx = idx;
+    if (idx >= 0 && idx < DDZ_MAX_HAND) {
+        h->hover_x[idx] = mx;
+        h->hover_y[idx] = my;
+    }
+}
+
 void widget_hand_init(WidgetHand* h, UiRect area)
 {
     if (!h) return;
     memset(h, 0, sizeof(*h));
     hand_reset_drag(h);
+    hand_reset_hover(h);
     h->area = area;
     h->sort_mode = 0;
     h->anim_enabled = 1;
@@ -173,6 +219,8 @@ void widget_hand_set_area(WidgetHand* h, UiRect area)
     h->area = area;
     if (!h->anim_enabled) {
         hand_snap_lifts(h);
+    } else if (h->has_mouse_pos) {
+        hand_update_hover(h, h->last_mouse_x, h->last_mouse_y);
     }
 }
 
@@ -183,6 +231,7 @@ void widget_hand_set_anim_enabled(WidgetHand* h, int enabled)
     if (h->anim_enabled == flag) return;
     h->anim_enabled = flag;
     if (!h->anim_enabled) {
+        hand_reset_hover(h);
         hand_snap_lifts(h);
     }
     h->anim_tick = GetTickCount();
@@ -206,6 +255,7 @@ void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
     }
     h->anim_tick = GetTickCount();
     hand_reset_drag(h);
+    hand_reset_hover(h);
     hand_sort_internal(h);
     h->is_bomb_selected = 0;
     h->is_rocket_selected = 0;
@@ -218,6 +268,7 @@ void widget_hand_toggle_sort(WidgetHand* h)
     h->sort_mode = !h->sort_mode;
     widget_hand_clear_selection(h);
     hand_reset_drag(h);
+    hand_reset_hover(h);
     hand_sort_internal(h);
     /* 理牌后牌序变了, 旧的抬牌动画不能跟着下标走, 直接落回原位 */
     for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
@@ -303,6 +354,7 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 
     if (h->count <= 0) {
         hand_reset_drag(h);
+        hand_reset_hover(h);
         return 0;
     }
 
@@ -319,12 +371,15 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
             if (!h->anim_enabled) {
                 hand_snap_lifts(h);
             }
+            hand_update_hover(h, msg->x, msg->y);
             return 1;
         }
+        hand_update_hover(h, msg->x, msg->y);
         return 0;
     }
 
     if (msg->message == WM_MOUSEMOVE) {
+        hand_update_hover(h, msg->x, msg->y);
         if (!msg->lbutton) {
             hand_reset_drag(h);
             return 0;
@@ -369,6 +424,7 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 
     if (msg->message == WM_LBUTTONUP) {
         hand_reset_drag(h);
+        hand_update_hover(h, msg->x, msg->y);
         return 0;
     }
 
@@ -379,13 +435,16 @@ void widget_hand_tick(WidgetHand* h)
 {
     DWORD now;
     DWORD elapsed;
-    int lift_px;
+    int select_lift_px;
+    int hover_lift_px;
     int i;
-    float k;
+    float k_lift;
+    float k_glow;
 
     if (!h) return;
 
     if (!h->anim_enabled) {
+        hand_reset_hover(h);
         hand_snap_lifts(h);
         h->anim_tick = GetTickCount();
         return;
@@ -402,27 +461,65 @@ void widget_hand_tick(WidgetHand* h)
     if (elapsed > 120) elapsed = 120; /* 窗口卡顿后不要"跳帧" */
 
     if (h->count <= 0) {
-        for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
+        h->hover_idx = -1;
+        for (i = 0; i < DDZ_MAX_HAND; ++i) {
+            h->lift[i] = 0.0f;
+            h->hover_alpha[i] = 0.0f;
+        }
         return;
+    }
+
+    if (h->hover_idx >= 0 || h->has_mouse_pos) {
+        HWND hwnd = GetHWnd();
+        POINT pt;
+        UiRenderState rs;
+        if (hwnd && GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
+            ui_render_get_state(&rs);
+            if (rs.viewport_w > 0 && rs.viewport_h > 0 &&
+                (pt.x < rs.viewport_x || pt.x >= rs.viewport_x + rs.viewport_w ||
+                 pt.y < rs.viewport_y || pt.y >= rs.viewport_y + rs.viewport_h)) {
+                h->hover_idx = -1;
+                h->has_mouse_pos = 0;
+            }
+        }
+        if (h->hover_idx >= 0 && h->has_mouse_pos) {
+            hand_update_hover(h, h->last_mouse_x, h->last_mouse_y);
+        }
     }
 
     {
         int x0, cy, cw, ch, step;
         hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
-        lift_px = hand_lift_distance(ch);
+        select_lift_px = hand_lift_distance(ch);
+        hover_lift_px = hand_hover_lift_distance(ch);
     }
 
-    /* 与帧率无关的指数趋近: 选中快速抬起, 取消时平滑落回 */
-    k = (float)elapsed / (float)(elapsed + HAND_LIFT_TAU);
+    /* 与帧率无关的指数趋近: 选中抬起、未选中悬停浮起与高光渐变 */
+    k_lift = (float)elapsed / (float)(elapsed + HAND_LIFT_TAU);
+    k_glow = (float)elapsed / (float)(elapsed + HAND_HOVER_GLOW_TAU);
     for (i = 0; i < h->count; ++i) {
-        float target = h->selected[i] ? (float)lift_px : 0.0f;
-        float diff = target - h->lift[i];
+        float target_lift = h->selected[i]
+                          ? (float)select_lift_px
+                          : ((i == h->hover_idx) ? (float)hover_lift_px : 0.0f);
+        float diff_lift = target_lift - h->lift[i];
+        float target_alpha = (i == h->hover_idx) ? 1.0f : 0.0f;
+        float diff_alpha = target_alpha - h->hover_alpha[i];
 
-        if (diff > -0.4f && diff < 0.4f) {
-            h->lift[i] = target;
+        if (diff_lift > -0.4f && diff_lift < 0.4f) {
+            h->lift[i] = target_lift;
         } else {
-            h->lift[i] += diff * k;
+            h->lift[i] += diff_lift * k_lift;
         }
+
+        if (diff_alpha > -0.01f && diff_alpha < 0.01f) {
+            h->hover_alpha[i] = target_alpha;
+        } else {
+            h->hover_alpha[i] += diff_alpha * k_glow;
+        }
+    }
+    for (; i < DDZ_MAX_HAND; ++i) {
+        h->lift[i] = 0.0f;
+        h->hover_alpha[i] = 0.0f;
     }
 }
 
@@ -460,15 +557,16 @@ void widget_hand_draw_prefix(const WidgetHand* h, int visible_count)
 
     for (i = 0; i < visible_count; ++i) {
         int vis = CARD_VIS_NORMAL;
+        float glow = (h->anim_enabled && visible_count == h->count) ? h->hover_alpha[i] : 0.0f;
         if (h->selected[i]) {
             if (h->is_bomb_selected || h->is_rocket_selected) {
                 vis = CARD_VIS_BOMB_HIGHLIGHT;
-            } else {
+            } else if (!h->anim_enabled) {
                 vis = CARD_VIS_SELECTED_DIM;
             }
         }
-        widget_card_draw(h->cards[i], x0 + i * step, cy - hand_card_lift(h, i),
-                         cw, ch, vis);
+        widget_card_draw_ex(h->cards[i], x0 + i * step, cy - hand_card_lift(h, i),
+                            cw, ch, vis, h->hover_x[i], h->hover_y[i], glow);
     }
 }
 

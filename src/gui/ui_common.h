@@ -72,7 +72,7 @@ typedef struct {
 #define UI_COL_TABLE_LINE     RGB(42, 118, 82)
 
 /* Card palette */
-#define UI_COL_CARD_BG        RGB(252, 250, 244)
+#define UI_COL_CARD_BG        RGB(224, 222, 216)
 #define UI_COL_CARD_BORDER    RGB(170, 165, 155)
 #define UI_COL_CARD_DIM_BG    RGB(146, 154, 168)
 #define UI_COL_CARD_DIM_BDR   RGB(86, 94, 108)

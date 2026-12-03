@@ -12,5 +12,7 @@ typedef enum {
 } CardVisualState;
 
 void widget_card_draw(int card_id, int x, int y, int w, int h, int vis_state);
+void widget_card_draw_ex(int card_id, int x, int y, int w, int h, int vis_state,
+                         int glow_x, int glow_y, float glow_alpha);
 
 #endif /* DDZ_WIDGETS_CARD_H */
