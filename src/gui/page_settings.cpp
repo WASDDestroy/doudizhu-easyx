@@ -141,10 +141,10 @@ static void settings_right_draw(const UiRect* r, void* user)
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         swprintf(buf, 160,
-                 L"当前屏幕模式: %s (切换即刻生效)\n"
+                 L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"当前画布尺寸: %d x %d\n"
-                 L"动画质量选项: %s\n"
-                 L"目标分辨率选项: %s",
+                 L"动画质量选项: %ls\n"
+                 L"目标分辨率选项: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  app->win_w, app->win_h,
                  (aq >= 0 && aq < 4) ? k_anim_opts[aq] : L"关闭",

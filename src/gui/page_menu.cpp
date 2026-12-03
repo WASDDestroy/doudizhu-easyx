@@ -29,7 +29,7 @@ static void refresh_nick_label(PageMenu* pm, const AppState* app)
     wchar_t wnick[DDZ_NICK_LEN];
     wchar_t line[96];
     ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
-    swprintf(line, 96, L"当前玩家昵称: %s", wnick[0] ? wnick : L"玩家");
+    swprintf(line, 96, L"当前玩家昵称: %ls", wnick[0] ? wnick : L"玩家");
     widget_textview_set_text(&pm->tv_nick, line);
 }
 
@@ -174,7 +174,7 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
-    swprintf(wbuf, 128, L"当前昵称: %s", wnick[0] ? wnick : L"玩家");
+    swprintf(wbuf, 128, L"当前昵称: %ls", wnick[0] ? wnick : L"玩家");
     ui_draw_text_rect(&nick_r, wbuf, UI_COL_TEXT, 18, 0,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -190,7 +190,7 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
         ui_draw_text_rect(&ht, L"创建局域网房间 (本机开服)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(pm->local_ip, wip, 64);
-        swprintf(wbuf, 128, L"本机局域网 IP: %s\n监听端口: %d (房间内仍可随时机器人补位)",
+        swprintf(wbuf, 128, L"本机局域网 IP: %ls\n监听端口: %d (房间内仍可随时机器人补位)",
                  wip[0] ? wip : L"127.0.0.1", app->lan.port);
         ui_draw_text_rect(&hi, wbuf, UI_COL_TEXT_MUTED, 15, 0, DT_LEFT | DT_TOP);
     }
@@ -202,7 +202,7 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
         ui_draw_text_rect(&jt, L"加入他人房间 (连接局域网)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(app->lan.host_ip, wip, 64);
-        swprintf(wbuf, 128, L"目标服务器 IP: %s\n目标端口: %d",
+        swprintf(wbuf, 128, L"目标服务器 IP: %ls\n目标端口: %d",
                  wip[0] ? wip : L"127.0.0.1", app->lan.port);
         ui_draw_text_rect(&ji, wbuf, UI_COL_TEXT_MUTED, 15, 0, DT_LEFT | DT_TOP);
     }

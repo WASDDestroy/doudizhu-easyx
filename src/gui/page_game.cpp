@@ -305,10 +305,12 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
 
     if (ddz_client_connect(app->client, app->lan.host_ip, app->lan.port, app->lan.nick) != 0) {
         if (err_buf && err_cap > 0) {
+            wchar_t wip[64];
             wchar_t werr[96];
+            ui_utf8_to_wide(app->lan.host_ip, wip, 64);
             ui_utf8_to_wide(ddz_client_last_error(app->client), werr, 96);
-            swprintf(err_buf, err_cap, L"连接 %hs:%d 失败: %s",
-                     app->lan.host_ip, app->lan.port, werr);
+            swprintf(err_buf, err_cap, L"连接 %ls:%d 失败: %ls",
+                     wip[0] ? wip : L"", app->lan.port, werr);
         }
         page_game_stop(pg, app);
         return 0;
@@ -403,7 +405,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             sound_play(SND_TURN);
             wcsncpy(pg->status_banner, L"轮到你叫地主", 127);
         } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
-            swprintf(pg->status_banner, 128, L"等待 %s 叫分...",
+            swprintf(pg->status_banner, 128, L"等待 %ls 叫分...",
                      pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家");
         }
         break;
@@ -429,7 +431,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         }
         cancel_all_play_anims(pg);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
-            swprintf(pg->status_banner, 128, L"%s 成为地主 (底分 %d)",
+            swprintf(pg->status_banner, 128, L"%ls 成为地主 (底分 %d)",
                      pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家",
                      e->value);
         }
@@ -469,7 +471,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
                     e->lead ? L"轮到你首出，请选择要出的牌" : L"轮到你出牌，请选择压牌或 PASS",
                     127);
         } else if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
-            swprintf(pg->status_banner, 128, L"等待 %s 出牌...",
+            swprintf(pg->status_banner, 128, L"等待 %ls 出牌...",
                      pg->seat_names[e->seat][0] ? pg->seat_names[e->seat] : L"玩家");
         }
         break;
@@ -514,7 +516,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             int ll = ddz_client_landlord(app->client);
             int i_am_ll = (my_seat >= 0 && my_seat == ll);
             int i_won = (e->value == DDZ_SIDE_LANDLORD) ? i_am_ll : !i_am_ll;
-            swprintf(pg->status_banner, 128, L"本局结束: %s胜利！(%s)",
+            swprintf(pg->status_banner, 128, L"本局结束: %ls胜利！(%ls)",
                      (e->value == DDZ_SIDE_LANDLORD) ? L"地主" : L"农民",
                      i_won ? L"你赢了" : L"本局惜败");
             sound_play(i_won ? SND_WIN : SND_LOSE);
@@ -1024,10 +1026,10 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         ui_draw_panel_box(&ir, RGB(18, 44, 32), RGB(62, 108, 82), 10);
         if (app->is_hosting_lan) {
             ui_utf8_to_wide(pg->host_ip_display, wip, 64);
-            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n局域网房主: %s:%d",
+            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n局域网房主: %ls:%d",
                      base, mult, wip[0] ? wip : L"127.0.0.1", app->server_port);
         } else {
-            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n对局模式: %s",
+            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n对局模式: %ls",
                      base, mult, app->local_server ? L"单人双AI" : L"局域网联机");
         }
         {
