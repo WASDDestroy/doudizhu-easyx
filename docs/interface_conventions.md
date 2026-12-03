@@ -180,7 +180,39 @@ int ddz_client_hand(DdzClient* c, int* out, int cap); /* 返回我的手牌张�
 int ddz_client_connected(DdzClient* c);        /* 1/0 */
 ```
 
-### 4.4 线程模型（队友不需要管，但要知道）
+### 4.4 局域网房间扫描（`DdzLanScanner`）
+
+```c
+#define DDZ_LAN_SCAN_MAX_ROOMS   16
+#define DDZ_LAN_SCAN_TIMEOUT_MS  10000
+
+typedef struct {
+    char ip[64];
+    int  port;
+    int  protocol_version;
+    int  phase;
+    int  occupied;
+    int  max_seats;
+    int  bots;
+    char host_nick[DDZ_NICK_LEN];
+    int  is_local;
+} DdzLanRoom;
+
+typedef struct DdzLanScanner DdzLanScanner;
+
+DdzLanScanner* ddz_lan_scanner_new(void);
+void           ddz_lan_scanner_free(DdzLanScanner* sc);
+int            ddz_lan_scanner_start(DdzLanScanner* sc, int port, int timeout_ms);
+void           ddz_lan_scanner_stop(DdzLanScanner* sc);
+int            ddz_lan_scanner_running(DdzLanScanner* sc);
+int            ddz_lan_scanner_elapsed_ms(DdzLanScanner* sc);
+int            ddz_lan_scanner_results(DdzLanScanner* sc, DdzLanRoom* out, int cap);
+```
+
+- 只扫描指定端口（GUI 传入 `DDZ_DEFAULT_PORT` = 9527），默认超时 `10000` ms。
+- 后台线程通过 UDP 广播 + 同网段非阻塞 TCP `PROBE` 探测，主线程每帧通过 `ddz_lan_scanner_running` / `ddz_lan_scanner_results` 拉取状态与结果，不跨线程回调。
+
+### 4.5 线程模型（队友不需要管，但要知道）
 
 ```
 主线程                       库内部收包线程（1 个）
@@ -195,7 +227,7 @@ int ddz_client_connected(DdzClient* c);        /* 1/0 */
 - 库里**绝不会**在收包线程里回调你的代码 —— 这是铁律 2 的实现。
 - 因此：`EasyX` 的所有调用（`line`/`outtextxy`/`FlushBatchDraw`）只发生在主线程。
 
-### 4.5 最小可运行骨架（可以直接抄给队友）
+### 4.6 最小可运行骨架（可以直接抄给队友）
 
 ```c
 #include <graphics.h>

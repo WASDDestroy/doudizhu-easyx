@@ -16,6 +16,7 @@ int ddz_c_compat_probe(void)
     DdzEvent e;
     DdzBotView v;
     DdzServerConfig cfg;
+    DdzLanRoom r;
 
     c.type = DDZ_COMBO_SINGLE;
     c.main = 0;
@@ -34,5 +35,8 @@ int ddz_c_compat_probe(void)
     cfg.seed = 0;
     cfg.verbose = 0;
 
-    return c.type + e.type + v.seat + cfg.port;
+    r.port = DDZ_DEFAULT_PORT;
+    r.occupied = 0;
+
+    return c.type + e.type + v.seat + cfg.port + r.port;
 }

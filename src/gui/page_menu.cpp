@@ -59,28 +59,45 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
     /* Left card: Host room */
     {
         int lx = r->x + pad;
+        wchar_t bot_lbl[64];
+        wcsncpy(bot_lbl, pm->btn_bot_cycle.label, 63);
+        bot_lbl[63] = L'\0';
         widget_button_init(&pm->btn_bot_cycle,
                            ui_rect_make(lx + 18, card_top + 114, col_w - 36, 40),
-                           pm->btn_bot_cycle.label, 0);
+                           bot_lbl, 0);
         widget_button_init(&pm->btn_host_port,
                            ui_rect_make(lx + 18, card_top + 166, col_w - 36, 40),
                            L"修改监听端口", 0);
         widget_button_init(&pm->btn_host_start,
-                           ui_rect_make(lx + 18, card_top + card_h - 64, col_w - 36, 46),
+                           ui_rect_make(lx + 18, card_top + card_h - 60, col_w - 36, 46),
                            L"创建并进入房间", 1);
     }
 
-    /* Right card: Join room */
+    /* Right card: Join room + LAN scanner */
     {
         int rx = r->x + pad * 2 + col_w;
+        int inner_w = col_w - 36;
+        int half_w = (inner_w - 10) / 2;
+        int list_h = card_h - 184 - 72;
+        wchar_t scan_lbl[64];
+
+        if (list_h < 84) list_h = 84;
+        wcsncpy(scan_lbl, pm->btn_lan_scan.label, 63);
+        scan_lbl[63] = L'\0';
+
         widget_button_init(&pm->btn_join_ip,
-                           ui_rect_make(rx + 18, card_top + 114, col_w - 36, 40),
+                           ui_rect_make(rx + 18, card_top + 96, half_w, 36),
                            L"输入主机 IP", 0);
         widget_button_init(&pm->btn_join_port,
-                           ui_rect_make(rx + 18, card_top + 166, col_w - 36, 40),
-                           L"修改连接端口", 0);
+                           ui_rect_make(rx + 18 + half_w + 10, card_top + 96,
+                                        inner_w - half_w - 10, 36),
+                           L"修改端口", 0);
+        widget_button_init(&pm->btn_lan_scan,
+                           ui_rect_make(rx + 18, card_top + 140, inner_w, 36),
+                           scan_lbl[0] ? scan_lbl : L"扫描局域网游戏 (9527)", 0);
+        pm->scan_list_rect = ui_rect_make(rx + 18, card_top + 184, inner_w, list_h);
         widget_button_init(&pm->btn_join_start,
-                           ui_rect_make(rx + 18, card_top + card_h - 64, col_w - 36, 46),
+                           ui_rect_make(rx + 18, card_top + card_h - 60, inner_w, 46),
                            L"连接并加入房间", 1);
     }
 }
@@ -155,6 +172,139 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
+static int scan_visible_rows(const UiRect* list_r)
+{
+    int avail = list_r->h - 32;
+    int vis = (avail > 0) ? (avail / 44) : 1;
+    return (vis >= 1) ? vis : 1;
+}
+
+static int scan_row_at(const PageMenu* pm, int px, int py)
+{
+    int row_y = pm->scan_list_rect.y + 30;
+    int row_h = 40;
+    int step = 44;
+    int vis = scan_visible_rows(&pm->scan_list_rect);
+    int i;
+
+    if (!ui_rect_contains(&pm->scan_list_rect, px, py)) return -1;
+    if (px < pm->scan_list_rect.x + 8 || px > pm->scan_list_rect.x + pm->scan_list_rect.w - 8) {
+        return -1;
+    }
+
+    for (i = 0; i < vis; ++i) {
+        int idx = pm->scan_scroll + i;
+        int y = row_y + i * step;
+        if (idx >= pm->scan_room_count) break;
+        if (y + row_h > pm->scan_list_rect.y + pm->scan_list_rect.h - 4) break;
+        if (py >= y && py < y + row_h) return idx;
+    }
+    return -1;
+}
+
+static void draw_scan_list(const PageMenu* pm)
+{
+    const UiRect* lr = &pm->scan_list_rect;
+    UiRect hdr_r = ui_rect_make(lr->x + 10, lr->y + 4, lr->w - 20, 22);
+    wchar_t hdr_buf[96];
+    COLORREF hdr_col = UI_COL_TEXT_MUTED;
+    int vis = scan_visible_rows(lr);
+    int i;
+
+    ui_draw_panel_box(lr, RGB(22, 30, 44), UI_COL_BORDER, 8);
+
+    if (pm->scan_running) {
+        int rem_s = (DDZ_LAN_SCAN_TIMEOUT_MS - pm->scan_elapsed_ms + 999) / 1000;
+        if (rem_s < 0) rem_s = 0;
+        if (rem_s > 10) rem_s = 10;
+        swprintf(hdr_buf, 96, L"正在扫描 9527 端口... 剩余 %ds (发现 %d)",
+                 rem_s, pm->scan_room_count);
+        hdr_col = UI_COL_ACCENT;
+    } else if (pm->scan_done && pm->scan_room_count == 0) {
+        swprintf(hdr_buf, 96, L"扫描完成 (%.1fs)，未发现 9527 端口房间",
+                 pm->scan_elapsed_ms / 1000.0);
+    } else if (pm->scan_room_count > 0) {
+        if (pm->scan_room_count > vis) {
+            int end_i = pm->scan_scroll + vis;
+            if (end_i > pm->scan_room_count) end_i = pm->scan_room_count;
+            swprintf(hdr_buf, 96, L"发现 %d 个房间 (%d-%d, 滚轮翻页/双击加入)",
+                     pm->scan_room_count, pm->scan_scroll + 1, end_i);
+        } else {
+            swprintf(hdr_buf, 96, L"已发现 %d 个房间 (单击选中，双击加入)",
+                     pm->scan_room_count);
+        }
+        hdr_col = UI_COL_SUCCESS;
+    } else {
+        wcscpy(hdr_buf, L"点击上方按钮扫描局域网 9527 端口游戏");
+    }
+    ui_draw_text_rect(&hdr_r, hdr_buf, hdr_col, 13, 1,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    for (i = 0; i < vis; ++i) {
+        int idx = pm->scan_scroll + i;
+        int y = lr->y + 30 + i * 44;
+        UiRect row_r, name_r, ip_r, badge_r;
+        const DdzLanRoom* rm;
+        COLORREF fill, border, badge_col;
+        wchar_t wnick[DDZ_NICK_LEN];
+        wchar_t wip[64];
+        wchar_t line1[96];
+        wchar_t line2[80];
+        wchar_t badge[48];
+
+        if (idx >= pm->scan_room_count) break;
+        if (y + 40 > lr->y + lr->h - 4) break;
+
+        rm = &pm->scan_rooms[idx];
+        row_r = ui_rect_make(lr->x + 8, y, lr->w - 16, 40);
+
+        if (idx == pm->scan_selected) {
+            fill = RGB(44, 72, 62);
+            border = UI_COL_ACCENT;
+        } else if (idx == pm->scan_hovered) {
+            fill = RGB(42, 54, 76);
+            border = RGB(96, 122, 160);
+        } else {
+            fill = RGB(30, 40, 56);
+            border = RGB(52, 68, 92);
+        }
+        ui_draw_panel_box(&row_r, fill, border, 6);
+
+        ui_utf8_to_wide(rm->host_nick, wnick, DDZ_NICK_LEN);
+        ui_utf8_to_wide(rm->ip, wip, 64);
+
+        swprintf(line1, 96, L"%ls%ls",
+                 wnick[0] ? wnick : L"局域网房间",
+                 rm->is_local ? L" (本机)" : L"");
+        swprintf(line2, 80, L"%ls:%d", wip, rm->port);
+
+        if (rm->phase != DDZ_PHASE_WAITING) {
+            swprintf(badge, 48, L"游戏中 %d/%d", rm->occupied, rm->max_seats);
+            badge_col = UI_COL_WARN;
+        } else if (rm->occupied >= rm->max_seats) {
+            swprintf(badge, 48, L"已满 %d/%d", rm->occupied, rm->max_seats);
+            badge_col = UI_COL_DANGER;
+        } else if (rm->bots > 0) {
+            swprintf(badge, 48, L"等待 %d/%d (%dAI)", rm->occupied, rm->max_seats, rm->bots);
+            badge_col = UI_COL_SUCCESS;
+        } else {
+            swprintf(badge, 48, L"等待 %d/%d", rm->occupied, rm->max_seats);
+            badge_col = UI_COL_SUCCESS;
+        }
+
+        name_r = ui_rect_make(row_r.x + 10, row_r.y + 3, row_r.w - 126, 18);
+        ip_r = ui_rect_make(row_r.x + 10, row_r.y + 21, row_r.w - 126, 16);
+        badge_r = ui_rect_make(row_r.x + row_r.w - 116, row_r.y + 4, 106, 32);
+
+        ui_draw_text_rect(&name_r, line1, UI_COL_TEXT, 14, 1,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&ip_r, line2, UI_COL_TEXT_MUTED, 12, 0,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&badge_r, badge, badge_col, 13, 1,
+                          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
 static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* app)
 {
     int pad = 28;
@@ -197,15 +347,17 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     /* Join Card text */
     {
-        UiRect jt = ui_rect_make(join_card.x + 18, join_card.y + 16, join_card.w - 36, 30);
-        UiRect ji = ui_rect_make(join_card.x + 18, join_card.y + 52, join_card.w - 36, 52);
+        UiRect jt = ui_rect_make(join_card.x + 18, join_card.y + 14, join_card.w - 36, 28);
+        UiRect ji = ui_rect_make(join_card.x + 18, join_card.y + 46, join_card.w - 36, 44);
         ui_draw_text_rect(&jt, L"加入他人房间 (连接局域网)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(app->lan.host_ip, wip, 64);
         swprintf(wbuf, 128, L"目标服务器 IP: %ls\n目标端口: %d",
                  wip[0] ? wip : L"127.0.0.1", app->lan.port);
-        ui_draw_text_rect(&ji, wbuf, UI_COL_TEXT_MUTED, 15, 0, DT_LEFT | DT_TOP);
+        ui_draw_text_rect(&ji, wbuf, UI_COL_TEXT_MUTED, 14, 0, DT_LEFT | DT_TOP);
     }
+
+    draw_scan_list(pm);
 
     widget_button_draw(&pm->btn_lan_close);
     widget_button_draw(&pm->btn_edit_nick);
@@ -214,6 +366,7 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     widget_button_draw(&pm->btn_host_start);
     widget_button_draw(&pm->btn_join_ip);
     widget_button_draw(&pm->btn_join_port);
+    widget_button_draw(&pm->btn_lan_scan);
     widget_button_draw(&pm->btn_join_start);
 
     err_r = ui_rect_make(r->x + pad, r->y + r->h - 46, r->w - pad * 2, 30);
@@ -295,6 +448,7 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
     app = ctx->app;
 
     if (widget_button_handle(&pm->btn_lan_close, msg)) {
+        page_menu_stop_scan(pm);
         pm->show_lan_panel = 0;
         pm->lan_error[0] = L'\0';
         return;
@@ -323,6 +477,32 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         edit_port_with_inputbox(&app->lan.port);
         return;
     }
+    if (widget_button_handle(&pm->btn_lan_scan, msg)) {
+        if (pm->scan_running) {
+            page_menu_stop_scan(pm);
+            pm->scan_done = 1;
+            widget_button_set_label(&pm->btn_lan_scan, L"重新扫描局域网 (9527)");
+        } else {
+            page_menu_set_error(pm, L"");
+            memset(pm->scan_rooms, 0, sizeof(pm->scan_rooms));
+            pm->scan_room_count = 0;
+            pm->scan_selected = -1;
+            pm->scan_hovered = -1;
+            pm->scan_scroll = 0;
+            pm->scan_done = 0;
+            pm->scan_elapsed_ms = 0;
+            pm->scan_last_click_idx = -1;
+            if (pm->scanner &&
+                ddz_lan_scanner_start(pm->scanner, DDZ_DEFAULT_PORT,
+                                      DDZ_LAN_SCAN_TIMEOUT_MS) == 0) {
+                pm->scan_running = 1;
+                widget_button_set_label(&pm->btn_lan_scan, L"停止扫描 (10s)");
+            } else {
+                page_menu_set_error(pm, L"无法启动局域网扫描线程");
+            }
+        }
+        return;
+    }
     if (widget_button_handle(&pm->btn_host_start, msg)) {
         pm->pending_action = MENU_ACT_HOST_LAN;
         return;
@@ -331,6 +511,39 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         pm->pending_action = MENU_ACT_JOIN_LAN;
         return;
     }
+
+    if (msg->message == WM_MOUSEMOVE) {
+        pm->scan_hovered = scan_row_at(pm, msg->x, msg->y);
+    } else if (msg->message == WM_MOUSEWHEEL) {
+        if (ui_rect_contains(&pm->scan_list_rect, msg->x, msg->y)) {
+            int vis = scan_visible_rows(&pm->scan_list_rect);
+            int max_scroll = pm->scan_room_count - vis;
+            if (max_scroll < 0) max_scroll = 0;
+            if (msg->wheel > 0) --pm->scan_scroll;
+            else if (msg->wheel < 0) ++pm->scan_scroll;
+            if (pm->scan_scroll < 0) pm->scan_scroll = 0;
+            if (pm->scan_scroll > max_scroll) pm->scan_scroll = max_scroll;
+        }
+    } else if (msg->message == WM_LBUTTONDOWN) {
+        int idx = scan_row_at(pm, msg->x, msg->y);
+        if (idx >= 0 && idx < pm->scan_room_count) {
+            DWORD now = GetTickCount();
+            pm->scan_selected = idx;
+            strncpy(app->lan.host_ip, pm->scan_rooms[idx].ip,
+                    sizeof(app->lan.host_ip) - 1);
+            app->lan.host_ip[sizeof(app->lan.host_ip) - 1] = '\0';
+            app->lan.port = DDZ_DEFAULT_PORT;
+            page_menu_set_error(pm, L"");
+
+            if (pm->scan_last_click_idx == idx &&
+                (DWORD)(now - pm->scan_last_click_tick) <= 450u) {
+                page_menu_stop_scan(pm);
+                pm->pending_action = MENU_ACT_JOIN_LAN;
+            }
+            pm->scan_last_click_tick = now;
+            pm->scan_last_click_idx = idx;
+        }
+    }
 }
 
 void page_menu_init(PageMenu* pm, AppState* app)
@@ -338,8 +551,13 @@ void page_menu_init(PageMenu* pm, AppState* app)
     UiRect zero = ui_rect_make(0, 0, 100, 40);
     if (!pm || !app) return;
     memset(pm, 0, sizeof(*pm));
+    pm->scan_selected = -1;
+    pm->scan_hovered = -1;
+    pm->scan_last_click_idx = -1;
+    pm->scanner = ddz_lan_scanner_new();
 
     menu_scaffold_init(&pm->sc, L"斗地主", L"EasyX 面向过程版客户端");
+    widget_button_init(&pm->btn_lan_scan, zero, L"扫描局域网游戏 (9527)", 0);
 
     widget_button_init(&pm->btn_single, zero, L"单人游戏", 1);
     widget_button_init(&pm->btn_lan, zero, L"局域网联机", 0);
@@ -395,6 +613,64 @@ void page_menu_set_error(PageMenu* pm, const wchar_t* err_msg)
     }
 }
 
+void page_menu_stop_scan(PageMenu* pm)
+{
+    if (!pm) return;
+    if (pm->scanner) {
+        ddz_lan_scanner_stop(pm->scanner);
+    }
+    pm->scan_running = 0;
+    widget_button_set_label(&pm->btn_lan_scan, L"扫描局域网游戏 (9527)");
+}
+
+void page_menu_cleanup(PageMenu* pm)
+{
+    if (!pm) return;
+    page_menu_stop_scan(pm);
+    if (pm->scanner) {
+        ddz_lan_scanner_free(pm->scanner);
+        pm->scanner = NULL;
+    }
+}
+
+void page_menu_update(PageMenu* pm, AppState* app)
+{
+    int running;
+    int vis;
+    int max_scroll;
+    (void)app;
+
+    if (!pm || !pm->scanner) return;
+    running = ddz_lan_scanner_running(pm->scanner);
+    if (!pm->scan_running && !running) return;
+
+    pm->scan_elapsed_ms = ddz_lan_scanner_elapsed_ms(pm->scanner);
+    pm->scan_room_count = ddz_lan_scanner_results(pm->scanner, pm->scan_rooms,
+                                                  DDZ_LAN_SCAN_MAX_ROOMS);
+
+    if (pm->scan_selected >= pm->scan_room_count) {
+        pm->scan_selected = (pm->scan_room_count > 0) ? (pm->scan_room_count - 1) : -1;
+    }
+    vis = scan_visible_rows(&pm->scan_list_rect);
+    max_scroll = pm->scan_room_count - vis;
+    if (max_scroll < 0) max_scroll = 0;
+    if (pm->scan_scroll > max_scroll) pm->scan_scroll = max_scroll;
+    if (pm->scan_scroll < 0) pm->scan_scroll = 0;
+
+    if (running) {
+        wchar_t wbuf[64];
+        int rem_s = (DDZ_LAN_SCAN_TIMEOUT_MS - pm->scan_elapsed_ms + 999) / 1000;
+        if (rem_s < 0) rem_s = 0;
+        if (rem_s > 10) rem_s = 10;
+        swprintf(wbuf, 64, L"停止扫描 (%ds)", rem_s);
+        widget_button_set_label(&pm->btn_lan_scan, wbuf);
+    } else {
+        pm->scan_running = 0;
+        pm->scan_done = 1;
+        widget_button_set_label(&pm->btn_lan_scan, L"重新扫描局域网 (9527)");
+    }
+}
+
 MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg)
 {
     MenuRightCtx ctx;
@@ -414,6 +690,9 @@ MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg)
             return MENU_ACT_START_SINGLE;
         case ID_MENU_LAN:
             pm->show_lan_panel = !pm->show_lan_panel;
+            if (!pm->show_lan_panel) {
+                page_menu_stop_scan(pm);
+            }
             page_menu_set_error(pm, L"");
             return MENU_ACT_NONE;
         case ID_MENU_SETTINGS:

@@ -35,7 +35,20 @@ typedef struct {
     WidgetButton   btn_host_start;
     WidgetButton   btn_join_ip;
     WidgetButton   btn_join_port;
+    WidgetButton   btn_lan_scan;
     WidgetButton   btn_join_start;
+    UiRect         scan_list_rect;
+    DdzLanScanner* scanner;
+    DdzLanRoom     scan_rooms[DDZ_LAN_SCAN_MAX_ROOMS];
+    int            scan_room_count;
+    int            scan_running;
+    int            scan_done;
+    int            scan_elapsed_ms;
+    int            scan_selected;
+    int            scan_hovered;
+    int            scan_scroll;
+    DWORD          scan_last_click_tick;
+    int            scan_last_click_idx;
     wchar_t        lan_error[128];
     char           local_ip[64];
 
@@ -49,6 +62,9 @@ typedef struct {
 void       page_menu_init(PageMenu* pm, AppState* app);
 void       page_menu_layout(PageMenu* pm, int win_w, int win_h);
 void       page_menu_set_error(PageMenu* pm, const wchar_t* err_msg);
+void       page_menu_update(PageMenu* pm, AppState* app);
+void       page_menu_stop_scan(PageMenu* pm);
+void       page_menu_cleanup(PageMenu* pm);
 MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg);
 void       page_menu_draw(const PageMenu* pm, const AppState* app);
 

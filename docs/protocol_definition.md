@@ -11,7 +11,7 @@
 
 | 项 | 约定 |
 |---|---|
-| 传输 | TCP，默认端口 **9527**（`ddz_server --port N` 可改） |
+| 传输 | TCP，默认端口 **9527**（`ddz_server --port N` 可改）；同端口同时监听 UDP 用于局域网 `PROBE` 探测 |
 | 编码 | 命令与参数为 **ASCII**；昵称字段为 **UTF-8**（不含空白字符） |
 | 分帧 | **一行一条消息**，以 `\n` 结尾；行尾的 `\r` 由接收方丢弃，因此 `telnet`/`nc` 可直接手敲 |
 | 行长上限 | **512 字节**（不含 `\n`）。超长 → 回 `ERR 1001 LINE_TOO_LONG` 并**关闭连接** |
@@ -95,6 +95,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `PLAY` | `PLAY <id> [<id> ...]` | 出牌，1–20 张，顺序任意（服务端自行排序） |
 | `PASS` | `PASS` | 过牌 |
 | `SYNC` | `SYNC` | 请求全量状态（断线恢复/UI 重建用） |
+| `PROBE` | `PROBE` | 局域网/房间状态探测（可在 `JOIN` 前通过 TCP 或向服务端端口发送 UDP 报文），不占用玩家席位，服务端回 `ROOM` |
 | `PING` | `PING` | 心跳，服务端立即回 `PONG` |
 | `QUIT` | `QUIT` | 主动退出，服务端关闭连接 |
 
@@ -103,6 +104,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | 命令 | 语法 | 发送时机 | 接收者 |
 |---|---|---|---|
 | `HELLO` | `HELLO <ver> <seat>` | `JOIN` 成功后 | 该客户端 |
+| `ROOM` | `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick>` | 回应 `PROBE` | 该客户端 / 探测来源 |
 | `SEAT` | `SEAT <seat> <nick>` | 有人入座 | 全体 |
 | `SEAT_LEAVE` | `SEAT_LEAVE <seat>` | 有人离开 | 全体 |
 | `START` | `START <first_bidder>` | 一局开始 | 全体 |
@@ -170,6 +172,16 @@ STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm
 - `phase`：见 §5.1；`turn` / `landlord`：座位号或 `-1`
 - `ls/lt/lm/ll`：等价于 `TURN` 的 `last_seat/last_type/last_main/last_len`；无人出过牌时全为 `-1 0 0 0`
 - 应答 `SYNC` 时服务端**同时**给该客户端补一条 `HAND`（手牌是私有的，不能放在广播里）
+
+**`PROBE` / `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick>`**：
+- `ver`：协议版本号（`DDZ_PROTOCOL_VERSION`，当前为 `1`）
+- `port`：服务端 TCP 监听端口（如 `9527`）
+- `phase`：当前阶段（`0`=WAITING, `1`=BIDDING, `2`=PLAYING, `3`=OVER）
+- `occupied`：当前已占席位数（已入座人类 + bot），范围 `0..3`
+- `max_seats`：最大席位数，固定 `3`
+- `bots`：bot 席位数，范围 `0..3`
+- `host_nick`：最小号已入座人类玩家的 UTF-8 昵称（不含空白）；若暂无人类入座则为 `-`
+- **不占席位约束**：`PROBE` 不占用玩家席位，即使房间已满或正在对局中仍应正常回复 `ROOM`；未 `JOIN` 的探测连接断开时不会广播 `SEAT_LEAVE`，也不会中止对局。
 
 ### 4.4 bot 席位
 
@@ -385,3 +397,4 @@ S→landlord  ERR 2004 MUST_BEAT
 | v1 | 初版。叫分 1/2/3，阵营胜负，文本行协议，无独立抢地主阶段 |
 | v1.1 | 新增牌型 `type 9..12`：连对、飞机、飞机带单、飞机带对。字段与消息格式不变 |
 | v1.2 | 新增牌型 `type 13`：四带二（4 张同点数 + 2 张任意单牌，6 张）。字段与消息格式不变 |
+| v1.3 | 新增局域网房间探测指令 `PROBE` 与应答 `ROOM`（支持 TCP 未入座探测与同端口 UDP 广播发现） |

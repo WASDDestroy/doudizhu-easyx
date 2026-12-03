@@ -31,6 +31,9 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
     case PAGE_MENU: {
         MenuAction act = page_menu_handle(&ctx->menu, &ctx->app, msg);
         wchar_t err[128] = L"";
+        if (act != MENU_ACT_NONE) {
+            page_menu_stop_scan(&ctx->menu);
+        }
         if (act == MENU_ACT_START_SINGLE) {
             if (page_game_start_single(&ctx->game, &ctx->app, err, 128)) {
                 ctx->app.current_page = PAGE_GAME;
@@ -138,7 +141,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         if (!ctx.app.running) break;
 
-        if (ctx.app.current_page == PAGE_GAME) {
+        if (ctx.app.current_page == PAGE_MENU) {
+            page_menu_update(&ctx.menu, &ctx.app);
+        } else if (ctx.app.current_page == PAGE_GAME) {
             page_game_update(&ctx.game, &ctx.app);
         }
 
@@ -155,6 +160,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     }
 
     page_game_stop(&ctx.game, &ctx.app);
+    page_menu_cleanup(&ctx.menu);
     settings_store_save(&ctx.app.settings);
     sound_shutdown();
     EndBatchDraw();

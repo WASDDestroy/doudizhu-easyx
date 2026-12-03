@@ -34,9 +34,10 @@ set "SRV_SRC=src\server\main.cpp src\server\room.cpp src\server\game.cpp src\net
 set "CON_SRC=demo\console_client\main.c"
 set "GUI_SRC=src\gui\main.cpp src\gui\ui_common.cpp src\gui\sound.cpp src\gui\settings_store.cpp src\gui\scaffold_menu.cpp src\gui\scaffold_game.cpp src\gui\page_menu.cpp src\gui\page_settings.cpp src\gui\page_credits.cpp src\gui\page_game.cpp src\gui\widgets\widget_button.cpp src\gui\widgets\widget_slider.cpp src\gui\widgets\widget_checkbox.cpp src\gui\widgets\widget_textview.cpp src\gui\widgets\widget_dropdown.cpp src\gui\widgets\widget_card.cpp src\gui\widgets\widget_hand.cpp src\gui\widgets\widget_avatar.cpp src\gui\widgets\widget_timer.cpp"
 set "GUI_EXTRA=src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp"
-set "SHARED_SRC=src\client\client.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp"
+set "SHARED_SRC=src\client\client.cpp src\client\lan_scan.cpp src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp"
 set "TEST_SRC=tests\test_combo.cpp"
 set "TEST_GAME_SRC=tests\test_game.cpp"
+set "TEST_LAN_SRC=tests\test_lan_scan.cpp"
 
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=all"
@@ -91,6 +92,11 @@ echo [build] test_game.exe
 "%CXX%" %BASE% %INC% -mconsole -o build\test_game.exe %TEST_GAME_SRC% src\server\game.cpp src\rules\combo.cpp src\rules\deck.cpp src\bot\simple_bot.cpp
 if errorlevel 1 exit /b 1
 build\test_game.exe
+if errorlevel 1 exit /b 1
+echo [build] test_lan_scan.exe
+"%CXX%" %BASE% %INC% -mconsole -o build\test_lan_scan.exe %TEST_LAN_SRC% src\server\room.cpp src\server\game.cpp src\bot\simple_bot.cpp %SHARED_SRC% %NET%
+if errorlevel 1 exit /b 1
+build\test_lan_scan.exe
 exit /b %errorlevel%
 
 :do_server

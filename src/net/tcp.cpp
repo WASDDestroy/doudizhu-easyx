@@ -5,6 +5,7 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,9 +27,12 @@ struct NetConn {
     int    dead;
 };
 
-static char        g_err[256] = "";
-static int         g_ref = 0;
-static WSADATA     g_wsa;
+struct NetUdp {
+    SOCKET s;
+};
+
+static char          g_err[256] = "";
+static volatile LONG g_ref = 0;
 
 static void set_err(const char* what)
 {
@@ -43,23 +47,21 @@ const char* net_last_error(void)
 
 int net_init(void)
 {
-    if (g_ref > 0) {
-        ++g_ref;
-        return 0;
-    }
-    if (WSAStartup(MAKEWORD(2, 2), &g_wsa) != 0) {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         set_err("WSAStartup");
         return -1;
     }
-    ++g_ref;
+    InterlockedIncrement(&g_ref);
     return 0;
 }
 
 void net_shutdown(void)
 {
-    if (g_ref > 0) {
-        --g_ref;
-        if (g_ref == 0) WSACleanup();
+    if (InterlockedDecrement(&g_ref) >= 0) {
+        WSACleanup();
+    } else {
+        InterlockedIncrement(&g_ref);
     }
 }
 
@@ -183,6 +185,65 @@ NetConn* net_connect(const char* host, int port)
     if (!nc) { closesocket(s); return NULL; }
     nc->s = s;
     return nc;
+}
+
+NetConn* net_connect_begin(const char* ipv4, int port)
+{
+    SOCKET s;
+    unsigned long addr_val;
+    struct sockaddr_in sin;
+    u_long nb = 1;
+    int nodelay = 1;
+    int rc;
+    NetConn* nc;
+
+    if (!ipv4 || !*ipv4 || port <= 0 || port > 65535) return NULL;
+    addr_val = inet_addr(ipv4);
+    if (addr_val == INADDR_NONE && strcmp(ipv4, "255.255.255.255") != 0) {
+        set_err("inet_addr");
+        return NULL;
+    }
+
+    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) {
+        set_err("socket");
+        return NULL;
+    }
+
+    ioctlsocket(s, FIONBIO, &nb);
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
+
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = addr_val;
+    sin.sin_port = htons((u_short)port);
+
+    rc = connect(s, (struct sockaddr*)&sin, sizeof(sin));
+    if (rc == SOCKET_ERROR) {
+        int e = WSAGetLastError();
+        if (e != WSAEWOULDBLOCK && e != WSAEALREADY && e != WSAEINVAL) {
+            set_err("connect");
+            closesocket(s);
+            return NULL;
+        }
+    }
+
+    nc = (NetConn*)calloc(1, sizeof(NetConn));
+    if (!nc) { closesocket(s); return NULL; }
+    nc->s = s;
+    return nc;
+}
+
+int net_connect_check(NetConn* c)
+{
+    int err = 0;
+    socklen_t len = (socklen_t)sizeof(err);
+    if (!c || c->dead) return -1;
+    if (getsockopt(c->s, SOL_SOCKET, SO_ERROR, (char*)&err, &len) != 0 || err != 0) {
+        c->dead = 1;
+        return -1;
+    }
+    return 1;
 }
 
 intptr_t net_handle(NetConn* c)
@@ -311,4 +372,164 @@ int net_local_ip(char* buf, int cap)
         snprintf(buf, (size_t)cap, "127.0.0.1");
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------ udp */
+
+NetUdp* net_udp_open(int port, int enable_broadcast)
+{
+    SOCKET s;
+    struct sockaddr_in addr;
+    DWORD off = 0;
+    DWORD bytes = 0;
+    u_long nb = 1;
+    NetUdp* u;
+
+    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        set_err("udp socket");
+        return NULL;
+    }
+
+    WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof(off), NULL, 0, &bytes, NULL, NULL);
+
+    if (port > 0) {
+        int yes = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof(yes));
+    }
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = (port > 0) ? htons((u_short)port) : 0;
+
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
+        set_err("udp bind");
+        closesocket(s);
+        return NULL;
+    }
+
+    if (enable_broadcast) {
+        int bcast = 1;
+        setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char*)&bcast, sizeof(bcast));
+    }
+
+    ioctlsocket(s, FIONBIO, &nb);
+
+    u = (NetUdp*)calloc(1, sizeof(NetUdp));
+    if (!u) { closesocket(s); return NULL; }
+    u->s = s;
+    return u;
+}
+
+void net_udp_close(NetUdp* u)
+{
+    if (!u) return;
+    if (u->s != INVALID_SOCKET) {
+        closesocket(u->s);
+        u->s = INVALID_SOCKET;
+    }
+    free(u);
+}
+
+intptr_t net_udp_handle(NetUdp* u)
+{
+    return (u && u->s != INVALID_SOCKET) ? (intptr_t)u->s : (intptr_t)INVALID_SOCKET;
+}
+
+int net_udp_send(NetUdp* u, const char* ipv4, int port, const char* data, int len)
+{
+    unsigned long addr_val;
+    struct sockaddr_in dst;
+    int sent;
+
+    if (!u || u->s == INVALID_SOCKET || !ipv4 || port <= 0 || port > 65535 ||
+        !data || len <= 0) {
+        return -1;
+    }
+
+    if (strcmp(ipv4, "255.255.255.255") == 0) {
+        addr_val = INADDR_BROADCAST;
+    } else {
+        addr_val = inet_addr(ipv4);
+        if (addr_val == INADDR_NONE) return -1;
+    }
+
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_family = AF_INET;
+    dst.sin_addr.s_addr = addr_val;
+    dst.sin_port = htons((u_short)port);
+
+    sent = sendto(u->s, data, len, 0, (struct sockaddr*)&dst, sizeof(dst));
+    return (sent == len) ? 0 : -1;
+}
+
+int net_udp_recv(NetUdp* u, char* buf, int cap, char* ip_out, int ip_cap, int* port_out)
+{
+    struct sockaddr_in from;
+    int fromlen = (int)sizeof(from);
+    int r;
+
+    if (!u || u->s == INVALID_SOCKET || !buf || cap < 2) return -1;
+
+    memset(&from, 0, sizeof(from));
+    r = recvfrom(u->s, buf, cap - 1, 0, (struct sockaddr*)&from, &fromlen);
+    if (r == SOCKET_ERROR) {
+        int e = WSAGetLastError();
+        if (e == WSAEWOULDBLOCK || e == WSAECONNRESET || e == WSAEMSGSIZE) return 0;
+        return -1;
+    }
+    if (r < 0) return -1;
+
+    buf[r] = '\0';
+    if (ip_out && ip_cap >= 16) {
+        unsigned char* a = (unsigned char*)&from.sin_addr.s_addr;
+        snprintf(ip_out, (size_t)ip_cap, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+    }
+    if (port_out) *port_out = (int)ntohs(from.sin_port);
+    return r;
+}
+
+int net_local_ifaces(NetLocalIface* out, int cap)
+{
+    SOCKET s;
+    INTERFACE_INFO list[32];
+    DWORD bytes = 0;
+    int total, count = 0, i;
+
+    if (!out || cap <= 0) return 0;
+
+    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) return 0;
+
+    if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, NULL, 0, list, sizeof(list),
+                 &bytes, NULL, NULL) == SOCKET_ERROR) {
+        closesocket(s);
+        return 0;
+    }
+    closesocket(s);
+
+    total = (int)(bytes / sizeof(INTERFACE_INFO));
+    for (i = 0; i < total && count < cap; ++i) {
+        const struct sockaddr_in* addr = (const struct sockaddr_in*)&list[i].iiAddress;
+        const struct sockaddr_in* mask_in = (const struct sockaddr_in*)&list[i].iiNetmask;
+        uint32_t ip, mask, bcast;
+
+        if (!(list[i].iiFlags & IFF_UP)) continue;
+        if (addr->sin_family != AF_INET) continue;
+
+        ip = ntohl(addr->sin_addr.s_addr);
+        if (ip == 0) continue;
+
+        mask = (mask_in->sin_family == AF_INET) ? ntohl(mask_in->sin_addr.s_addr) : 0;
+        bcast = (mask != 0) ? ((ip & mask) | (~mask)) : 0xFFFFFFFFu;
+
+        out[count].ip = ip;
+        out[count].mask = mask;
+        out[count].bcast = bcast;
+        out[count].is_loopback =
+            ((list[i].iiFlags & IFF_LOOPBACK) || ((ip >> 24) == 127)) ? 1 : 0;
+        ++count;
+    }
+    return count;
 }

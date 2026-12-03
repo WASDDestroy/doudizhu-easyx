@@ -20,13 +20,18 @@
 #include <stdlib.h>
 #include <time.h>
 
-#define DDZ_BOT_DELAY_MIN_MS 1000u
-#define DDZ_BOT_DELAY_MAX_MS 5000u
+#define DDZ_BOT_DELAY_MIN_MS   1000u
+#define DDZ_BOT_DELAY_MAX_MS   5000u
+#define DDZ_MAX_PENDING        8
+#define DDZ_PENDING_TIMEOUT_MS 15000u
 
 struct DdzServer {
     DdzServerConfig cfg;
     NetListener*    lst;
+    NetUdp*         udp;
     NetConn*        conn[DDZ_NUM_SEATS];
+    NetConn*        pending[DDZ_MAX_PENDING];
+    DWORD           pending_since[DDZ_MAX_PENDING];
     char            nick[DDZ_NUM_SEATS][DDZ_NICK_LEN];
     int             joined[DDZ_NUM_SEATS];
     int             ready[DDZ_NUM_SEATS];
@@ -329,31 +334,71 @@ static void drive_bots(DdzServer* s)
 /* ------------------------------------------------------------ 连接管理 */
 
 static void on_disconnect(DdzServer* s, int seat);
+static void check_start(DdzServer* s);
+
+static void format_room_line(DdzServer* s, char* buf, int cap)
+{
+    int i;
+    int occupied = 0;
+    int bots = 0;
+    const char* host_nick = "-";
+
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        if (s->is_bot[i]) {
+            ++bots;
+            ++occupied;
+        } else if (s->joined[i]) {
+            ++occupied;
+            if (strcmp(host_nick, "-") == 0 && s->nick[i][0] != '\0') {
+                host_nick = s->nick[i];
+            }
+        }
+    }
+
+    snprintf(buf, (size_t)cap, "ROOM %d %d %d %d %d %d %s",
+             DDZ_PROTOCOL_VERSION, s->cfg.port, game_phase(s->game),
+             occupied, DDZ_NUM_SEATS, bots, host_nick);
+}
+
+static void close_pending(DdzServer* s, int slot)
+{
+    if (!s || slot < 0 || slot >= DDZ_MAX_PENDING) return;
+    if (s->pending[slot]) {
+        net_close(s->pending[slot]);
+        s->pending[slot] = NULL;
+    }
+    s->pending_since[slot] = 0;
+}
+
+static void send_pending_err(NetConn* c, int code)
+{
+    char buf[DDZ_LINE_MAX];
+    if (!c) return;
+    snprintf(buf, sizeof(buf), "ERR %d %s", code, err_text(code));
+    net_send_line(c, buf);
+}
 
 static void accept_new(DdzServer* s)
 {
     NetConn* c;
-    int seat = -1, i;
+    int slot = -1, i;
 
     c = net_accept(s->lst);
     if (!c) return;
 
-    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
-        if (!s->conn[i] && !s->is_bot[i]) { seat = i; break; }
+    for (i = 0; i < DDZ_MAX_PENDING; ++i) {
+        if (!s->pending[i]) { slot = i; break; }
     }
-    if (seat < 0) {
+    if (slot < 0) {
         net_send_line(c, "ERR 1010 ROOM_FULL");
         net_send_pending(c);
         net_close(c);
         return;
     }
 
-    s->conn[seat] = c;
-    s->joined[seat] = 0;
-    s->ready[seat] = 0;
-    s->nick[seat][0] = '\0';
-
-    vlog(s, "[room] seat %d connected", seat);
+    s->pending[slot] = c;
+    s->pending_since[slot] = GetTickCount();
+    vlog(s, "[room] pending slot %d connected", slot);
 }
 
 static void on_disconnect(DdzServer* s, int seat)
@@ -430,6 +475,13 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
+    if (strcmp(cmd, "PROBE") == 0) {
+        char buf[DDZ_LINE_MAX];
+        format_room_line(s, buf, sizeof(buf));
+        deliver(s, seat, buf);
+        return;
+    }
+
     if (!s->joined[seat]) {
         send_err(s, seat, DDZ_ERR_NOT_JOINED);
         return;
@@ -502,6 +554,144 @@ static void handle_line(DdzServer* s, int seat, char* line)
     send_err(s, seat, DDZ_ERR_BAD_COMMAND);
 }
 
+static void handle_pending_line(DdzServer* s, int slot, char* line)
+{
+    NetConn* c = s->pending[slot];
+    char* p = line;
+    char* cmd;
+
+    if (!c) return;
+    cmd = next_tok(&p);
+    if (!cmd) return;
+
+    vlog(s, "  P%d->   %s", slot, cmd);
+
+    if (strcmp(cmd, "PROBE") == 0) {
+        char buf[DDZ_LINE_MAX];
+        format_room_line(s, buf, sizeof(buf));
+        net_send_line(c, buf);
+        net_send_pending(c);
+        s->pending_since[slot] = GetTickCount();
+        return;
+    }
+
+    if (strcmp(cmd, "PING") == 0) {
+        net_send_line(c, "PONG");
+        s->pending_since[slot] = GetTickCount();
+        return;
+    }
+
+    if (strcmp(cmd, "QUIT") == 0) {
+        close_pending(s, slot);
+        return;
+    }
+
+    if (strcmp(cmd, "JOIN") == 0) {
+        char* nick = next_tok(&p);
+        int seat = -1;
+        int i;
+
+        if (!nick || !*nick) {
+            send_pending_err(c, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            if (!s->conn[i] && !s->is_bot[i]) { seat = i; break; }
+        }
+        if (seat < 0) {
+            send_pending_err(c, DDZ_ERR_ROOM_FULL);
+            net_send_pending(c);
+            close_pending(s, slot);
+            return;
+        }
+
+        s->pending[slot] = NULL;
+        s->pending_since[slot] = 0;
+        s->conn[seat] = c;
+        s->joined[seat] = 1;
+        s->ready[seat] = 0;
+        strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
+        s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
+
+        vlog(s, "[room] seat %d joined (%s)", seat, s->nick[seat]);
+
+        {
+            char buf[DDZ_LINE_MAX];
+            int k;
+            snprintf(buf, sizeof(buf), "HELLO %d %d", DDZ_PROTOCOL_VERSION, seat);
+            deliver(s, seat, buf);
+            for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+                if (k != seat && (s->joined[k] || s->is_bot[k])) {
+                    snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
+                    deliver(s, seat, buf);
+                }
+            }
+        }
+        broadcast(s, "SEAT %d %s", seat, s->nick[seat]);
+        check_start(s);
+        return;
+    }
+
+    send_pending_err(c, DDZ_ERR_NOT_JOINED);
+}
+
+static void pump_pending(DdzServer* s, int slot)
+{
+    char line[DDZ_LINE_MAX + 1];
+
+    for (;;) {
+        int r;
+
+        if (!s->pending[slot]) return;
+
+        r = net_recv_line(s->pending[slot], line, sizeof(line));
+        if (r > 0) {
+            vlog(s, "  recv p%d: %s", slot, line);
+            handle_pending_line(s, slot, line);
+            if (!s->pending[slot]) return;
+            continue;
+        }
+        if (r == 0) return;
+        if (r == -3) {
+            send_pending_err(s->pending[slot], DDZ_ERR_LINE_TOO_LONG);
+            net_send_pending(s->pending[slot]);
+            close_pending(s, slot);
+            return;
+        }
+        close_pending(s, slot);
+        return;
+    }
+}
+
+static void pump_udp(DdzServer* s)
+{
+    char buf[DDZ_LINE_MAX + 1];
+    char ip[64];
+    int port = 0;
+
+    if (!s || !s->udp) return;
+
+    while (net_udp_recv(s->udp, buf, sizeof(buf), ip, sizeof(ip), &port) > 0) {
+        int n = (int)strlen(buf);
+        char* p;
+        char* cmd;
+
+        while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+                         buf[n - 1] == ' ' || buf[n - 1] == '\t')) {
+            buf[--n] = '\0';
+        }
+        p = buf;
+        cmd = next_tok(&p);
+        if (cmd && strcmp(cmd, "PROBE") == 0) {
+            char reply[DDZ_LINE_MAX];
+            format_room_line(s, reply, (int)sizeof(reply) - 2);
+            strcat(reply, "\n");
+            net_udp_send(s->udp, ip, port, reply, (int)strlen(reply));
+        }
+    }
+}
+
 static void pump_conn(DdzServer* s, int seat)
 {
     char line[DDZ_LINE_MAX + 1];
@@ -536,14 +726,18 @@ static void step(DdzServer* s)
 {
     fd_set rd, wr;
     struct timeval tv;
-    SOCKET lh;
-    int i, rc;
+    SOCKET lh, uh;
+    DWORD now;
+    int i, j, rc;
 
     FD_ZERO(&rd);
     FD_ZERO(&wr);
 
     lh = (SOCKET)net_listener_handle(s->lst);
     if (lh != INVALID_SOCKET) FD_SET(lh, &rd);
+
+    uh = (SOCKET)net_udp_handle(s->udp);
+    if (uh != INVALID_SOCKET) FD_SET(uh, &rd);
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (!s->conn[i]) continue;
@@ -555,6 +749,16 @@ static void step(DdzServer* s)
         }
     }
 
+    for (j = 0; j < DDZ_MAX_PENDING; ++j) {
+        if (!s->pending[j]) continue;
+        {
+            intptr_t h = net_handle(s->pending[j]);
+            if (h == (intptr_t)INVALID_SOCKET) continue;
+            FD_SET((SOCKET)h, &rd);
+            if (net_has_pending(s->pending[j])) FD_SET((SOCKET)h, &wr);
+        }
+    }
+
     tv.tv_sec = 0;
     tv.tv_usec = 10000;   /* 10ms：足够跟手，也不会空转烧 CPU */
     rc = select(0, &rd, &wr, NULL, &tv);
@@ -563,12 +767,33 @@ static void step(DdzServer* s)
         if (lh != INVALID_SOCKET && FD_ISSET(lh, &rd)) {
             accept_new(s);
         }
+        if (uh != INVALID_SOCKET && FD_ISSET(uh, &rd)) {
+            pump_udp(s);
+        }
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             intptr_t h;
             if (!s->conn[i]) continue;
             h = net_handle(s->conn[i]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
             if (FD_ISSET((SOCKET)h, &rd)) pump_conn(s, i);
+        }
+        for (j = 0; j < DDZ_MAX_PENDING; ++j) {
+            intptr_t h;
+            if (!s->pending[j]) continue;
+            h = net_handle(s->pending[j]);
+            if (h == (intptr_t)INVALID_SOCKET) continue;
+            if (FD_ISSET((SOCKET)h, &rd)) pump_pending(s, j);
+        }
+    }
+
+    now = GetTickCount();
+    for (j = 0; j < DDZ_MAX_PENDING; ++j) {
+        if (!s->pending[j]) continue;
+        if (net_has_pending(s->pending[j])) {
+            net_send_pending(s->pending[j]);
+        }
+        if ((DWORD)(now - s->pending_since[j]) >= DDZ_PENDING_TIMEOUT_MS) {
+            close_pending(s, j);
         }
     }
 
@@ -656,6 +881,8 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         return NULL;
     }
 
+    s->udp = net_udp_open(s->cfg.port, 0);
+
     return s;
 }
 
@@ -725,6 +952,10 @@ void ddz_server_free(DdzServer* s)
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (s->conn[i]) { net_close(s->conn[i]); s->conn[i] = NULL; }
     }
+    for (i = 0; i < DDZ_MAX_PENDING; ++i) {
+        close_pending(s, i);
+    }
+    if (s->udp) { net_udp_close(s->udp); s->udp = NULL; }
     if (s->lst) { net_listener_free(s->lst); s->lst = NULL; }
     game_free(s->game);
     free(s->out);

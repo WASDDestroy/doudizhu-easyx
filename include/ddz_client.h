@@ -106,6 +106,33 @@ int ddz_client_hand(DdzClient* c, int* out, int cap);
 int ddz_client_connected(DdzClient* c);
 int ddz_client_nick(DdzClient* c, int seat, char* out, int cap);
 
+/* --------------------------------------------------------------- 局域网扫描 */
+
+#define DDZ_LAN_SCAN_MAX_ROOMS   16
+#define DDZ_LAN_SCAN_TIMEOUT_MS  10000
+
+typedef struct {
+    char ip[64];
+    int  port;
+    int  protocol_version;
+    int  phase;
+    int  occupied;
+    int  max_seats;
+    int  bots;
+    char host_nick[DDZ_NICK_LEN];
+    int  is_local;
+} DdzLanRoom;
+
+typedef struct DdzLanScanner DdzLanScanner;
+
+DdzLanScanner* ddz_lan_scanner_new(void);
+void           ddz_lan_scanner_free(DdzLanScanner* sc);
+int            ddz_lan_scanner_start(DdzLanScanner* sc, int port, int timeout_ms);
+void           ddz_lan_scanner_stop(DdzLanScanner* sc);
+int            ddz_lan_scanner_running(DdzLanScanner* sc);
+int            ddz_lan_scanner_elapsed_ms(DdzLanScanner* sc);
+int            ddz_lan_scanner_results(DdzLanScanner* sc, DdzLanRoom* out, int cap);
+
 #ifdef __cplusplus
 }
 #endif
