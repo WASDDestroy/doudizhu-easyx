@@ -9,6 +9,11 @@ typedef struct {
     int     checked;
     int     hovered;
     int     enabled;
+    int     hover_x;
+    int     hover_y;
+    int     has_hover_pos;
+    float   hover_start_t;
+    DWORD   hover_change_tick;
 } WidgetCheckbox;
 
 void widget_checkbox_init(WidgetCheckbox* c, UiRect rect, const wchar_t* label, int checked);
