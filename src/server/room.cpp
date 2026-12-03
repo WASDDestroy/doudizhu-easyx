@@ -20,6 +20,9 @@
 #include <stdlib.h>
 #include <time.h>
 
+#define DDZ_BOT_DELAY_MIN_MS 1000u
+#define DDZ_BOT_DELAY_MAX_MS 5000u
+
 struct DdzServer {
     DdzServerConfig cfg;
     NetListener*    lst;
@@ -38,6 +41,13 @@ struct DdzServer {
     char            err[256];
     int             round_no;
     unsigned        seed_used;
+
+    int             bot_wait_active;
+    int             bot_wait_seat;
+    int             bot_wait_phase;
+    DWORD           bot_wait_start;
+    DWORD           bot_wait_ms;
+    unsigned        bot_rng;
 };
 
 static char g_err[256] = "";
@@ -181,6 +191,39 @@ static void reset_ready(DdzServer* s)
     }
 }
 
+static unsigned bot_rng_next(unsigned* st)
+{
+    unsigned x = *st;
+    if (x == 0) x = 2463534242u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x;
+}
+
+static void clear_bot_wait(DdzServer* s)
+{
+    if (!s) return;
+    s->bot_wait_active = 0;
+    s->bot_wait_seat   = -1;
+    s->bot_wait_phase  = DDZ_PHASE_WAITING;
+    s->bot_wait_start  = 0;
+    s->bot_wait_ms     = 0;
+}
+
+static void schedule_bot_wait(DdzServer* s, int seat, int phase)
+{
+    DWORD span = DDZ_BOT_DELAY_MAX_MS - DDZ_BOT_DELAY_MIN_MS + 1u;
+    if (!s) return;
+    s->bot_wait_active = 1;
+    s->bot_wait_seat   = seat;
+    s->bot_wait_phase  = phase;
+    s->bot_wait_start  = GetTickCount();
+    s->bot_wait_ms     = DDZ_BOT_DELAY_MIN_MS + (DWORD)(bot_rng_next(&s->bot_rng) % span);
+    vlog(s, "[bot] seat %d waiting %u ms (phase=%d)", seat, (unsigned)s->bot_wait_ms, phase);
+}
+
 static void check_start(DdzServer* s)
 {
     int i;
@@ -197,6 +240,7 @@ static void check_start(DdzServer* s)
     vlog(s, "[room] round %d start", s->round_no);
     game_start(s->game, s->out);
     flush(s);
+    clear_bot_wait(s);
 }
 
 static void after_action(DdzServer* s)
@@ -208,6 +252,7 @@ static void after_action(DdzServer* s)
         fflush(stdout);
 
         /* 一局结束：回到 WAITING，人类需要重新 READY（bot 始终就绪） */
+        clear_bot_wait(s);
         reset_ready(s);
         game_abort(s->game);
     }
@@ -215,55 +260,70 @@ static void after_action(DdzServer* s)
 
 static void drive_bots(DdzServer* s)
 {
-    int guard = 0;
+    int ph, t;
+    int rc;
 
-    for (;;) {
-        int ph, t;
-        int rc;
+    ph = game_phase(s->game);
+    t  = game_turn(s->game);
 
-        if (++guard > 64) break;
-
-        ph = game_phase(s->game);
-        t  = game_turn(s->game);
-
-        if (t < 0 || t >= DDZ_NUM_SEATS) break;
-        if (!s->is_bot[t]) break;
-
-        if (ph == DDZ_PHASE_BIDDING) {
-            DdzBotView v;
-            int is_last = (game_bids_made(s->game) == DDZ_NUM_SEATS - 1);
-            int score;
-
-            game_bot_view(s->game, t, &v);
-            score = ddz_bot_bid(&v, game_top_bid(s->game), is_last);
-            rc = game_bid(s->game, t, score, s->out);
-            if (rc != 0) break;
-            flush(s);
-        } else if (ph == DDZ_PHASE_PLAYING) {
-            DdzBotView v;
-            int cards[DDZ_MAX_HAND];
-            int n;
-
-            game_bot_view(s->game, t, &v);
-            n = ddz_bot_decide(&v, cards, DDZ_MAX_HAND);
-
-            if (n > 0) {
-                rc = game_play(s->game, t, cards, n, s->out);
-            } else {
-                rc = game_pass(s->game, t, s->out);
-            }
-
-            if (rc != 0) {
-                /* bot 的决策被规则拒绝：兜底过牌。首出时过牌也会失败，直接跳出避免死循环。 */
-                rc = game_pass(s->game, t, s->out);
-                if (rc != 0) break;
-            }
-            flush(s);
-        } else {
-            break;
-        }
+    if ((ph != DDZ_PHASE_BIDDING && ph != DDZ_PHASE_PLAYING) ||
+        t < 0 || t >= DDZ_NUM_SEATS || !s->is_bot[t]) {
+        clear_bot_wait(s);
+        return;
     }
+
+    if (!s->bot_wait_active || s->bot_wait_seat != t || s->bot_wait_phase != ph) {
+        schedule_bot_wait(s, t, ph);
+        return;
+    }
+
+    if ((DWORD)(GetTickCount() - s->bot_wait_start) < s->bot_wait_ms) {
+        return;
+    }
+
+    /* 先清除计时器，再执行动作：若重发牌或定地主后仍轮到该 bot，会重新计时 */
+    clear_bot_wait(s);
+
+    if (ph == DDZ_PHASE_BIDDING) {
+        DdzBotView v;
+        int is_last = (game_bids_made(s->game) == DDZ_NUM_SEATS - 1);
+        int score;
+
+        game_bot_view(s->game, t, &v);
+        score = ddz_bot_bid(&v, game_top_bid(s->game), is_last);
+        rc = game_bid(s->game, t, score, s->out);
+        if (rc != 0) return;
+        flush(s);
+    } else if (ph == DDZ_PHASE_PLAYING) {
+        DdzBotView v;
+        int cards[DDZ_MAX_HAND];
+        int n;
+
+        game_bot_view(s->game, t, &v);
+        n = ddz_bot_decide(&v, cards, DDZ_MAX_HAND);
+
+        if (n > 0) {
+            rc = game_play(s->game, t, cards, n, s->out);
+        } else {
+            rc = game_pass(s->game, t, s->out);
+        }
+
+        if (rc != 0) {
+            /* bot 的决策被规则拒绝：兜底过牌。首出时过牌也会失败，直接返回。 */
+            rc = game_pass(s->game, t, s->out);
+            if (rc != 0) return;
+        }
+        flush(s);
+    }
+
     after_action(s);
+
+    ph = game_phase(s->game);
+    t  = game_turn(s->game);
+    if ((ph == DDZ_PHASE_BIDDING || ph == DDZ_PHASE_PLAYING) &&
+        t >= 0 && t < DDZ_NUM_SEATS && s->is_bot[t]) {
+        schedule_bot_wait(s, t, ph);
+    }
 }
 
 /* ------------------------------------------------------------ 连接管理 */
@@ -319,6 +379,7 @@ static void on_disconnect(DdzServer* s, int seat)
     }
 
     if (game_phase(s->game) != DDZ_PHASE_WAITING) {
+        clear_bot_wait(s);
         game_abort(s->game);
         reset_ready(s);
         broadcast(s, "INFO aborted: player left");
@@ -559,6 +620,9 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
 
     s->out = (DdzOutbox*)calloc(1, sizeof(DdzOutbox));
     s->seed_used = s->cfg.seed ? s->cfg.seed : (unsigned)time(NULL);
+    s->bot_rng = s->seed_used ^ (unsigned)GetTickCount() ^ 0x9E3779B9u;
+    if (s->bot_rng == 0) s->bot_rng = 2463534242u;
+    clear_bot_wait(s);
     s->game = game_new(s->seed_used);
     if (!s->out || !s->game) {
         set_err("out of memory");
