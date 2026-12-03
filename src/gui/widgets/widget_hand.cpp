@@ -117,8 +117,7 @@ static void hand_reset_drag(WidgetHand* h)
 {
     if (!h) return;
     h->dragging = 0;
-    h->drag_last_idx = -1;
-    h->drag_start_idx = -1;
+    memset(h->drag_toggled, 0, sizeof(h->drag_toggled));
 }
 
 static int hand_hit_test(const WidgetHand* h, int px, int py)
@@ -255,13 +254,13 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 
     if (msg->message == WM_LBUTTONDOWN) {
         int idx = hand_hit_test(h, msg->x, msg->y);
+        hand_reset_drag(h);
         h->dragging = 1;
-        h->drag_last_idx = idx;
-        h->drag_start_idx = idx;
         h->drag_prev_x = msg->x;
         h->drag_prev_y = msg->y;
         if (idx >= 0) {
             h->selected[idx] = !h->selected[idx];
+            h->drag_toggled[idx] = 1;
             hand_update_bomb_state(h);
             return 1;
         }
@@ -291,23 +290,10 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
                 int sx = x0 + (dx * s) / steps;
                 int sy = y0 + (dy * s) / steps;
                 int idx = hand_hit_test(h, sx, sy);
-                if (idx != h->drag_last_idx) {
-                    h->drag_last_idx = idx;
-                    if (idx >= 0) {
-                        if (h->drag_start_idx >= 0 &&
-                            h->drag_start_idx < h->count &&
-                            h->drag_start_idx != idx) {
-                            if (!h->selected[h->drag_start_idx]) {
-                                h->selected[h->drag_start_idx] = 1;
-                                changed = 1;
-                            }
-                            h->drag_start_idx = -1;
-                        }
-                        if (!h->selected[idx]) {
-                            h->selected[idx] = 1;
-                            changed = 1;
-                        }
-                    }
+                if (idx >= 0 && !h->drag_toggled[idx]) {
+                    h->drag_toggled[idx] = 1;
+                    h->selected[idx] = !h->selected[idx];
+                    changed = 1;
                 }
             }
 
