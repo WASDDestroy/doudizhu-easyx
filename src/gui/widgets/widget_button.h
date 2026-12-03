@@ -11,6 +11,11 @@ typedef struct {
     int     hovered;
     int     pressed;
     int     primary;
+    int     hover_x;
+    int     hover_y;
+    int     has_hover_pos;
+    float   hover_start_t;
+    DWORD   hover_change_tick;
 } WidgetButton;
 
 void widget_button_init(WidgetButton* b, UiRect rect, const wchar_t* label, int primary);
