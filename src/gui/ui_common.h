@@ -23,6 +23,20 @@ enum UiScreenMode {
     UI_SCREEN_FULLSCREEN = 2
 };
 
+#define UI_RESOLUTION_COUNT 4
+
+typedef struct {
+    int render_w;
+    int render_h;
+    int display_w;
+    int display_h;
+    int viewport_x;
+    int viewport_y;
+    int viewport_w;
+    int viewport_h;
+    int scaled;
+} UiRenderState;
+
 /* Menu / Settings / Credits palette */
 #define UI_COL_BG             RGB(18, 24, 34)
 #define UI_COL_PANEL          RGB(28, 37, 52)
@@ -73,7 +87,16 @@ void   ui_draw_text_rect(const UiRect* r, const wchar_t* text,
 
 void   ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius);
 
-void   ui_apply_screen_mode(int mode, int windowed_w, int windowed_h,
-                            int* out_w, int* out_h);
+int            ui_resolution_count(void);
+void           ui_resolution_get(int idx, int* out_w, int* out_h);
+const wchar_t* ui_resolution_label(int idx);
+
+void           ui_apply_screen_mode(int mode, int render_w, int render_h,
+                                    int* out_w, int* out_h);
+void           ui_render_get_state(UiRenderState* out);
+void           ui_render_begin_frame(void);
+void           ui_render_end_frame(void);
+void           ui_render_map_message(ExMessage* msg);
+void           ui_render_shutdown(void);
 
 #endif /* DDZ_GUI_UI_COMMON_H */

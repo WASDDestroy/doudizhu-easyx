@@ -100,6 +100,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 {
     static GuiContext ctx;
     ExMessage msg;
+    int res_w = 1280;
+    int res_h = 720;
     (void)hInstance;
     (void)hPrevInstance;
     (void)lpCmdLine;
@@ -112,6 +114,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     ctx.app.win_h = 720;
 
     settings_store_load(&ctx.app.settings);
+    ui_resolution_get(ctx.app.settings.resolution_idx, &res_w, &res_h);
 
     strncpy(ctx.app.lan.nick, "Player", DDZ_NICK_LEN - 1);
     strncpy(ctx.app.lan.host_ip, "127.0.0.1", sizeof(ctx.app.lan.host_ip) - 1);
@@ -122,10 +125,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     SetWindowTextW(GetHWnd(), L"斗地主 EasyX 客户端 (dev-backup)");
     BeginBatchDraw();
 
-    if (ctx.app.settings.screen_mode != UI_SCREEN_WINDOWED) {
-        ui_apply_screen_mode(ctx.app.settings.screen_mode, 1280, 720,
-                             &ctx.app.win_w, &ctx.app.win_h);
-    }
+    ui_apply_screen_mode(ctx.app.settings.screen_mode, res_w, res_h,
+                         &ctx.app.win_w, &ctx.app.win_h);
 
     sound_apply_settings(ctx.app.settings.music_volume,
                          ctx.app.settings.sfx_volume,
@@ -144,6 +145,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         }
 
         while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
+            ui_render_map_message(&msg);
             handle_message(&ctx, &msg);
         }
 
@@ -166,12 +168,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             page_game_update(&ctx.game, &ctx.app);
         }
 
+        ui_render_begin_frame();
         switch (ctx.app.current_page) {
         case PAGE_MENU:     page_menu_draw(&ctx.menu, &ctx.app); break;
         case PAGE_SETTINGS: page_settings_draw(&ctx.settings, &ctx.app); break;
         case PAGE_CREDITS:  page_credits_draw(&ctx.credits); break;
         case PAGE_GAME:     page_game_draw(&ctx.game, &ctx.app); break;
         }
+        ui_render_end_frame();
 
         FlushBatchDraw();
         sound_update();
@@ -182,6 +186,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     page_menu_cleanup(&ctx.menu);
     settings_store_save(&ctx.app.settings);
     sound_shutdown();
+    ui_render_shutdown();
     EndBatchDraw();
     closegraph();
     return 0;

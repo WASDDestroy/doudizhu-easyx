@@ -22,13 +22,6 @@ static const wchar_t* k_screen_opts[3] = {
     L"全屏"
 };
 
-static const wchar_t* k_res_opts[4] = {
-    L"1280 x 720 (默认)",
-    L"1600 x 900 (占位)",
-    L"1920 x 1080 (占位)",
-    L"1024 x 640 (占位)"
-};
-
 typedef struct {
     const AppState* app;
 } SettingsRightCtx;
@@ -94,7 +87,7 @@ static void settings_right_draw(const UiRect* r, void* user)
     SettingsRightCtx* ctx = (SettingsRightCtx*)user;
     const AppState* app;
     UiRect hdr_r, audio_box, video_box;
-    wchar_t buf[160];
+    wchar_t buf[256];
 
     if (!ctx || !ctx->app) return;
     app = ctx->app;
@@ -126,22 +119,25 @@ static void settings_right_draw(const UiRect* r, void* user)
         UiRect mon_r = ui_rect_make(video_box.x + video_box.w / 2 - 110,
                                     video_box.y + video_box.h - 126, 220, 108);
         UiRect win_r;
+        UiRenderState rs;
         int sm = app->settings.screen_mode;
         int ae = app->settings.anim_enabled ? 1 : 0;
-        int ri = app->settings.resolution_idx;
 
+        ui_render_get_state(&rs);
         ui_draw_text_rect(&title_r, L"画面与显示配置", UI_COL_ACCENT, 18, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        swprintf(buf, 160,
+        swprintf(buf, 256,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
-                 L"当前画布尺寸: %d x %d\n"
-                 L"界面动画开关: %ls\n"
-                 L"目标分辨率选项: %ls",
+                 L"渲染分辨率: %d x %d (%ls)\n"
+                 L"窗口输出尺寸: %d x %d%ls\n"
+                 L"界面动画开关: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
-                 app->win_w, app->win_h,
-                 ae ? L"开启" : L"关闭",
-                 (ri >= 0 && ri < 4) ? k_res_opts[ri] : L"1280 x 720");
+                 rs.render_w, rs.render_h,
+                 rs.scaled ? L"离屏缩放" : L"1:1 原生",
+                 rs.display_w, rs.display_h,
+                 (rs.scaled && (rs.viewport_x > 0 || rs.viewport_y > 0)) ? L" (等比黑边)" : L"",
+                 ae ? L"开启" : L"关闭");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 16, 0, DT_LEFT | DT_TOP);
 
         /* Schematic monitor preview */
@@ -168,10 +164,16 @@ static void settings_right_draw(const UiRect* r, void* user)
 void page_settings_init(PageSettings* ps, AppState* app)
 {
     UiRect zero = ui_rect_make(0, 0, 100, 40);
+    const wchar_t* res_opts[UI_RESOLUTION_COUNT];
+    int i;
     if (!ps || !app) return;
     memset(ps, 0, sizeof(*ps));
 
-    menu_scaffold_init(&ps->sc, L"游戏设置", L"音频、动画、屏幕模式与占位参数");
+    for (i = 0; i < UI_RESOLUTION_COUNT; ++i) {
+        res_opts[i] = ui_resolution_label(i);
+    }
+
+    menu_scaffold_init(&ps->sc, L"游戏设置", L"音频、动画、屏幕模式与渲染分辨率");
 
     widget_slider_init(&ps->sld_music, zero, L"音乐音量", 0, 100, app->settings.music_volume);
     widget_slider_init(&ps->sld_sfx, zero, L"音效音量", 0, 100, app->settings.sfx_volume);
@@ -180,8 +182,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
                          app->settings.anim_enabled);
     widget_dropdown_init(&ps->dd_screen_mode, zero, L"屏幕模式",
                          k_screen_opts, 3, app->settings.screen_mode);
-    widget_dropdown_init(&ps->dd_resolution, zero, L"分辨率 (占位)",
-                         k_res_opts, 4, app->settings.resolution_idx);
+    widget_dropdown_init(&ps->dd_resolution, zero, L"渲染分辨率",
+                         res_opts, UI_RESOLUTION_COUNT, app->settings.resolution_idx);
     widget_button_init(&ps->btn_back, zero, L"返回主菜单", 0);
 
     menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 48, 10);
@@ -203,7 +205,7 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->chk_mute.checked = app->settings.muted ? 1 : 0;
     ps->chk_anim.checked = app->settings.anim_enabled ? 1 : 0;
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
-    ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, 3);
+    ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
     ps->sld_music.dragging = 0;
     ps->sld_sfx.dragging = 0;
     ps->sfx_preview_dirty = 0;
@@ -252,18 +254,26 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
             break;
-        case ID_SET_SCREEN:
+        case ID_SET_SCREEN: {
+            int rw = 1280, rh = 720;
             app->settings.screen_mode = ps->dd_screen_mode.selected;
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
-            ui_apply_screen_mode(app->settings.screen_mode, 1280, 720,
+            ui_resolution_get(app->settings.resolution_idx, &rw, &rh);
+            ui_apply_screen_mode(app->settings.screen_mode, rw, rh,
                                  &app->win_w, &app->win_h);
             return SETTINGS_ACT_RESIZED;
-        case ID_SET_RESOLUTION:
+        }
+        case ID_SET_RESOLUTION: {
+            int rw = 1280, rh = 720;
             app->settings.resolution_idx = ps->dd_resolution.selected;
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
-            break;
+            ui_resolution_get(app->settings.resolution_idx, &rw, &rh);
+            ui_apply_screen_mode(app->settings.screen_mode, rw, rh,
+                                 &app->win_w, &app->win_h);
+            return SETTINGS_ACT_RESIZED;
+        }
         case ID_SET_BACK:
             if (ps->settings_dirty) {
                 settings_store_save(&app->settings);

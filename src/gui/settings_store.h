@@ -7,7 +7,7 @@ typedef struct {
     int muted;           /* 0 or 1 */
     int anim_enabled;    /* 0 or 1 */
     int screen_mode;     /* UiScreenMode: 0..2 */
-    int resolution_idx;  /* 0..3 placeholder */
+    int resolution_idx;  /* 0..3 (UiResolutionPreset index) */
 } AppSettings;
 
 void settings_store_defaults(AppSettings* s);
