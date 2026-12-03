@@ -603,7 +603,7 @@ void page_menu_init(PageMenu* pm, AppState* app)
     pm->scan_last_click_idx = -1;
     pm->scanner = ddz_lan_scanner_new();
 
-    menu_scaffold_init(&pm->sc, L"斗地主", L"EasyX 面向过程版客户端");
+    menu_scaffold_init(&pm->sc, L"主菜单", L"MAIN MENU");
     widget_button_init(&pm->btn_lan_scan, zero, L"扫描局域网游戏 (9527)", 0);
 
     widget_button_init(&pm->btn_single, zero, L"单人游戏", 1);
