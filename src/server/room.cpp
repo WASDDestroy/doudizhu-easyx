@@ -529,6 +529,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         rc = game_play(s->game, seat, cards, n, s->out);
         if (rc != 0) { send_err(s, seat, rc); return; }
         flush(s);
+        after_action(s);
         drive_bots(s);
         return;
     }

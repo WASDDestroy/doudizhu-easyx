@@ -89,6 +89,8 @@ static void reset_table_state(PageGame* pg)
     pg->ready_sent = 0;
     pg->disconnected = 0;
     pg->round_over = 0;
+    pg->btn_ready.enabled = 1;
+    pg->btn_again.enabled = 1;
     pg->win_side = 0;
     pg->win_seat = -1;
     pg->has_landlord_cards = 0;
@@ -149,6 +151,9 @@ static void layout_center_buttons(PageGame* pg)
     /* Over buttons */
     widget_button_init(&pg->btn_again, ui_rect_make(cx - 165, y, 150, h), L"再来一局", 1);
     widget_button_init(&pg->btn_back_menu, ui_rect_make(cx + 15, y, 150, h), L"返回主菜单", 0);
+
+    pg->btn_ready.enabled = !pg->ready_sent;
+    pg->btn_again.enabled = !pg->ready_sent;
 
     /* Bidding buttons (4 buttons) */
     {
@@ -458,11 +463,20 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_occupied[e->seat] = 1;
         }
         if (pg->auto_ready) {
-            ddz_client_ready(app->client);
-            pg->ready_sent = 1;
-            wcsncpy(pg->status_banner, L"已入座并准备，正在开局...", 127);
+            if (ddz_client_ready(app->client) == 0) {
+                pg->ready_sent = 1;
+                pg->btn_ready.enabled = 0;
+                wcsncpy(pg->status_banner, L"已入座并准备，正在开局...", 127);
+                pg->status_banner[127] = L'\0';
+            } else {
+                pg->ready_sent = 0;
+                pg->btn_ready.enabled = 1;
+                wcsncpy(pg->status_banner, L"已入座，请点击准备开局", 127);
+                pg->status_banner[127] = L'\0';
+            }
         } else {
             wcsncpy(pg->status_banner, L"已加入房间，请点击准备开局", 127);
+            pg->status_banner[127] = L'\0';
         }
         break;
 
@@ -484,6 +498,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_START:
         pg->round_over = 0;
         pg->ready_sent = 0;
+        pg->btn_ready.enabled = 1;
+        pg->btn_again.enabled = 1;
         pg->has_landlord_cards = 0;
         pg->top_bid = 0;
         pg->turn_lead = 1;
@@ -617,6 +633,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
 
     case DDZ_EV_OVER:
         pg->round_over = 1;
+        pg->ready_sent = 0;
+        pg->btn_again.enabled = 1;
         pg->win_side = e->value;
         pg->win_seat = e->seat;
         widget_timer_stop(&pg->timer);
@@ -635,6 +653,17 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_ERROR:
         sound_play(SND_ERROR);
         show_toast(pg, err_code_to_zh(e->value));
+        if (pg->ready_sent &&
+            (pg->round_over ||
+             (app->client && ddz_client_phase(app->client) == DDZ_PHASE_WAITING))) {
+            pg->ready_sent = 0;
+            pg->btn_again.enabled = 1;
+            pg->btn_ready.enabled = 1;
+            wcsncpy(pg->status_banner,
+                    pg->round_over ? L"准备失败，请重试再来一局" : L"准备失败，请重试准备开局",
+                    127);
+            pg->status_banner[127] = L'\0';
+        }
         break;
 
     case DDZ_EV_DISCONNECTED:
@@ -682,6 +711,24 @@ void page_game_update(PageGame* pg, AppState* app)
     }
 }
 
+static int try_send_ready(PageGame* pg, DdzClient* cli, const wchar_t* banner_msg)
+{
+    if (!pg || !cli) return 0;
+    if (ddz_client_ready(cli) == 0) {
+        pg->ready_sent = 1;
+        pg->btn_ready.enabled = 0;
+        pg->btn_again.enabled = 0;
+        if (banner_msg) {
+            wcsncpy(pg->status_banner, banner_msg, 127);
+            pg->status_banner[127] = L'\0';
+        }
+        return 1;
+    }
+    sound_play(SND_ERROR);
+    show_toast(pg, L"发送准备请求失败，请重试");
+    return 0;
+}
+
 GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
 {
     int phase;
@@ -724,12 +771,11 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     my_seat = ddz_client_my_seat(app->client);
 
     if (pg->round_over) {
+        pg->btn_again.enabled = !pg->ready_sent;
         if (widget_button_handle(&pg->btn_again, msg)) {
-            sound_play(SND_CLICK);
-            if (!pg->ready_sent) {
-                ddz_client_ready(app->client);
-                pg->ready_sent = 1;
-                wcsncpy(pg->status_banner, L"已准备，等待其他玩家...", 127);
+            if (!pg->ready_sent &&
+                try_send_ready(pg, app->client, L"已准备，等待其他玩家...")) {
+                sound_play(SND_CLICK);
             }
         } else if (widget_button_handle(&pg->btn_back_menu, msg)) {
             sound_play(SND_CLICK);
@@ -742,20 +788,22 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     if (phase == DDZ_PHASE_WAITING) {
         pg->btn_ready.enabled = !pg->ready_sent;
         if (widget_button_handle(&pg->btn_ready, msg)) {
-            sound_play(SND_CLICK);
-            ddz_client_ready(app->client);
-            pg->ready_sent = 1;
-            wcsncpy(pg->status_banner, L"已准备，等待其余席位...", 127);
+            if (!pg->ready_sent &&
+                try_send_ready(pg, app->client, L"已准备，等待其余席位...")) {
+                sound_play(SND_CLICK);
+            }
         }
         if (app->is_hosting_lan && app->local_server && count_empty_seats(pg) > 0) {
             if (widget_button_handle(&pg->btn_fill_bots, msg)) {
+                int ok = 1;
                 sound_play(SND_CLICK);
                 ddz_server_fill_bots(app->local_server);
                 if (!pg->ready_sent) {
-                    ddz_client_ready(app->client);
-                    pg->ready_sent = 1;
+                    ok = try_send_ready(pg, app->client, NULL);
                 }
-                show_toast(pg, L"已使用机器人补位空余席位");
+                if (ok) {
+                    show_toast(pg, L"已使用机器人补位空余席位");
+                }
             }
         }
         return GAME_ACT_NONE;
