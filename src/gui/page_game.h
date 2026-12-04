@@ -8,6 +8,7 @@
 #include "widgets/widget_hand.h"
 #include "widgets/widget_avatar.h"
 #include "widgets/widget_timer.h"
+#include "widgets/widget_glow.h"
 
 typedef enum {
     GAME_ACT_NONE      = 0,
@@ -47,6 +48,9 @@ typedef struct {
     WidgetAvatar avatar_right;
     WidgetAvatar avatar_self;
     WidgetTimer  timer;
+    WidgetHoverState room_info_hover;
+    WidgetHoverState banner_hover;
+    WidgetHoverState pass_hover[DDZ_NUM_SEATS];
 
     WidgetButton btn_leave;
     WidgetButton btn_sort;

@@ -26,6 +26,52 @@ static int anim_round_f(float v)
     return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
 }
 
+static UiRect played_zone_pass_pill_rect(const UiRect* r)
+{
+    return ui_rect_make(r->x + r->w / 2 - 52, r->y + r->h / 2 - 18, 104, 36);
+}
+
+static void hover_rect_handle(WidgetHoverState* h, const UiRect* r,
+                              int active, const ExMessage* msg)
+{
+    int inside;
+    if (!h || !msg) return;
+    if (!active || !r) {
+        widget_hover_reset(h);
+        return;
+    }
+    if (msg->message != WM_MOUSEMOVE &&
+        msg->message != WM_LBUTTONDOWN &&
+        msg->message != WM_LBUTTONUP) {
+        return;
+    }
+    inside = ui_rect_contains(r, msg->x, msg->y);
+    if (inside) {
+        widget_hover_set_pos(h, msg->x, msg->y);
+    }
+    widget_hover_set(h, inside);
+}
+
+static void draw_glow_panel_box(const UiRect* r, COLORREF fill, COLORREF border,
+                                int radius, const WidgetHoverState* hover)
+{
+    float glow_t;
+    if (!r) return;
+    ui_draw_panel_box(r, fill, border, radius);
+    if (!hover) return;
+    glow_t = widget_hover_eval(hover, 1, GetTickCount());
+    if (hover->has_hover_pos && glow_t > 0.001f) {
+        WidgetGlowParams gp;
+        widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
+        gp.corner_r = radius / 2;
+        gp.inclusive_end = 1;
+        gp.match_count = 2;
+        gp.match_cols[0] = fill;
+        gp.match_cols[1] = border;
+        widget_glow_apply_rect(r, hover->hover_x, hover->hover_y, &gp);
+    }
+}
+
 static void cancel_seat_play_anim(PageGame* pg, int seat)
 {
     if (!pg || seat < 0 || seat >= DDZ_NUM_SEATS) return;
@@ -61,6 +107,7 @@ static void start_deal_anim(PageGame* pg, const AppState* app)
 {
     int n;
     int deferred;
+    int i;
     DWORD now;
 
     if (!pg || !app || !app->settings.anim_enabled) return;
@@ -77,6 +124,9 @@ static void start_deal_anim(PageGame* pg, const AppState* app)
     pg->deal_anim.last_sfx_tick = now;
     pg->deal_anim.deferred_bid_turn = deferred;
 
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        widget_hover_reset(&pg->pass_hover[i]);
+    }
     pg->btn_sort.enabled = 0;
     widget_hand_clear_selection(&pg->hand);
     widget_timer_stop(&pg->timer);
@@ -332,6 +382,7 @@ static void reset_table_state(PageGame* pg)
         pg->seat_action[i] = 0;
         pg->seat_played_n[i] = 0;
         pg->seat_bid_score[i] = 0;
+        widget_hover_reset(&pg->pass_hover[i]);
     }
     cancel_all_play_anims(pg);
     cancel_deal_anim(pg);
@@ -341,6 +392,8 @@ static void reset_table_state(PageGame* pg)
     widget_hover_reset(&pg->avatar_left.hover);
     widget_hover_reset(&pg->avatar_right.hover);
     widget_hover_reset(&pg->avatar_self.hover);
+    widget_hover_reset(&pg->room_info_hover);
+    widget_hover_reset(&pg->banner_hover);
     pg->toast_msg[0] = L'\0';
     pg->toast_expire_tick = 0;
     wcsncpy(pg->status_banner, L"正在连接牌桌...", 127);
@@ -747,6 +800,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[i] = 0;
             pg->seat_played_n[i] = 0;
             pg->seat_bid_score[i] = 0;
+            widget_hover_reset(&pg->pass_hover[i]);
         }
         cancel_all_play_anims(pg);
         cancel_deal_anim(pg);
@@ -777,6 +831,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         pg->top_bid = e->value;
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 0;
+            widget_hover_reset(&pg->pass_hover[e->seat]);
         }
         if (pg->pending_deal_anim || pg->deal_anim.active) {
             pg->deal_anim.deferred_bid_turn = 1;
@@ -798,6 +853,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 3;
             pg->seat_bid_score[e->seat] = e->value;
+            widget_hover_reset(&pg->pass_hover[e->seat]);
         }
         cancel_seat_play_anim(pg, e->seat);
         sound_play(SND_BID);
@@ -814,6 +870,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             pg->seat_action[i] = 0;
             pg->seat_played_n[i] = 0;
+            widget_hover_reset(&pg->pass_hover[i]);
         }
         cancel_all_play_anims(pg);
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
@@ -830,6 +887,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_action[i] = 0;
             pg->seat_played_n[i] = 0;
             pg->seat_bid_score[i] = 0;
+            widget_hover_reset(&pg->pass_hover[i]);
         }
         cancel_all_play_anims(pg);
         cancel_deal_anim(pg);
@@ -846,6 +904,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 0;
             pg->seat_played_n[e->seat] = 0;
+            widget_hover_reset(&pg->pass_hover[e->seat]);
         }
         if (!e->lead) {
             pg->last_combo.type = e->last_type;
@@ -873,6 +932,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 1;
             pg->seat_played_n[e->seat] = e->ncards;
+            widget_hover_reset(&pg->pass_hover[e->seat]);
             for (i = 0; i < e->ncards && i < DDZ_MAX_HAND; ++i) {
                 pg->seat_played[e->seat][i] = e->cards[i];
             }
@@ -889,6 +949,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_action[e->seat] = 2;
             pg->seat_played_n[e->seat] = 0;
+            widget_hover_reset(&pg->pass_hover[e->seat]);
         }
         cancel_seat_play_anim(pg, e->seat);
         sound_play(SND_PASS);
@@ -1029,12 +1090,36 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     widget_avatar_handle(&pg->avatar_left, msg);
     widget_avatar_handle(&pg->avatar_right, msg);
     widget_avatar_handle(&pg->avatar_self, msg);
+    hover_rect_handle(&pg->room_info_hover, &pg->gs.room_info_rect, 1, msg);
+    hover_rect_handle(&pg->banner_hover, &pg->gs.center_banner_rect, 1, msg);
 
     if (pg->deal_anim.active) {
+        int i;
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            widget_hover_reset(&pg->pass_hover[i]);
+        }
         return GAME_ACT_NONE;
     }
 
     widget_timer_handle(&pg->timer, msg);
+
+    {
+        int ms = 0;
+        int rs, ls;
+        UiRect lpill, rpill, spill;
+        if (app->client) {
+            int s = ddz_client_my_seat(app->client);
+            if (s >= 0 && s < DDZ_NUM_SEATS) ms = s;
+        }
+        rs = (ms + 1) % DDZ_NUM_SEATS;
+        ls = (ms + 2) % DDZ_NUM_SEATS;
+        lpill = played_zone_pass_pill_rect(&pg->gs.left_played_rect);
+        rpill = played_zone_pass_pill_rect(&pg->gs.right_played_rect);
+        spill = played_zone_pass_pill_rect(&pg->gs.self_played_rect);
+        hover_rect_handle(&pg->pass_hover[ls], &lpill, pg->seat_action[ls] == 2, msg);
+        hover_rect_handle(&pg->pass_hover[rs], &rpill, pg->seat_action[rs] == 2, msg);
+        hover_rect_handle(&pg->pass_hover[ms], &spill, pg->seat_action[ms] == 2, msg);
+    }
 
     if (widget_button_handle(&pg->btn_sort, msg)) {
         sound_play(SND_CLICK);
@@ -1349,7 +1434,8 @@ static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone)
     }
 }
 
-static void draw_played_zone(const UiRect* r, int action, const int* cards, int ncards, int bid_score)
+static void draw_played_zone(const UiRect* r, int action, const int* cards, int ncards,
+                             int bid_score, const WidgetHoverState* pass_hover)
 {
     if (!r) return;
     if (action == 1 && ncards > 0) {
@@ -1370,8 +1456,8 @@ static void draw_played_zone(const UiRect* r, int action, const int* cards, int 
                              is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL);
         }
     } else if (action == 2) {
-        UiRect pill = ui_rect_make(r->x + r->w / 2 - 52, r->y + r->h / 2 - 18, 104, 36);
-        ui_draw_panel_box(&pill, RGB(34, 46, 40), RGB(118, 146, 130), 16);
+        UiRect pill = played_zone_pass_pill_rect(r);
+        draw_glow_panel_box(&pill, RGB(34, 46, 40), RGB(118, 146, 130), 16, pass_hover);
         ui_draw_text_rect(&pill, L"PASS / 不要", UI_COL_TEXT_MUTED, 15, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else if (action == 3) {
@@ -1483,7 +1569,7 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         wchar_t ibuf[160];
         wchar_t wip[64];
         UiRect ir = pg->gs.room_info_rect;
-        ui_draw_panel_box(&ir, RGB(18, 44, 32), RGB(62, 108, 82), 10);
+        draw_glow_panel_box(&ir, RGB(18, 44, 32), RGB(62, 108, 82), 10, &pg->room_info_hover);
         if (app->is_hosting_lan) {
             ui_utf8_to_wide(pg->host_ip_display, wip, 64);
             swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n局域网房主: %ls:%d",
@@ -1501,7 +1587,7 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     /* Center status banner */
     {
         UiRect br = pg->gs.center_banner_rect;
-        ui_draw_panel_box(&br, RGB(18, 44, 32), RGB(68, 118, 88), 14);
+        draw_glow_panel_box(&br, RGB(18, 44, 32), RGB(68, 118, 88), 14, &pg->banner_hover);
         ui_draw_text_rect(&br, dealing ? L"正在发牌..." : pg->status_banner, UI_COL_TEXT, 18, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -1536,17 +1622,17 @@ void page_game_draw(const PageGame* pg, const AppState* app)
                          (pg->seat_play_anim[left_seat].active && pg->seat_action[left_seat] == 1)
                              ? 0 : pg->seat_action[left_seat],
                          pg->seat_played[left_seat], pg->seat_played_n[left_seat],
-                         pg->seat_bid_score[left_seat]);
+                         pg->seat_bid_score[left_seat], &pg->pass_hover[left_seat]);
         draw_played_zone(&pg->gs.right_played_rect,
                          (pg->seat_play_anim[right_seat].active && pg->seat_action[right_seat] == 1)
                              ? 0 : pg->seat_action[right_seat],
                          pg->seat_played[right_seat], pg->seat_played_n[right_seat],
-                         pg->seat_bid_score[right_seat]);
+                         pg->seat_bid_score[right_seat], &pg->pass_hover[right_seat]);
         draw_played_zone(&pg->gs.self_played_rect,
                          (pg->seat_play_anim[my_seat].active && pg->seat_action[my_seat] == 1)
                              ? 0 : pg->seat_action[my_seat],
                          pg->seat_played[my_seat], pg->seat_played_n[my_seat],
-                         pg->seat_bid_score[my_seat]);
+                         pg->seat_bid_score[my_seat], &pg->pass_hover[my_seat]);
     }
 
     /* Center timer & contextual action buttons */
