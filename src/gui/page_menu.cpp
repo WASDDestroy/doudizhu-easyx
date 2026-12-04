@@ -142,7 +142,7 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
     int cx = r->x + r->w / 2;
     int cy = r->y + r->h / 2;
     UiRect inner = ui_rect_make(r->x + 22, r->y + 22, r->w - 44, r->h - 44);
-    UiRect title_r, sub_r, desc_r;
+    UiRect title_r, sub_r;
 
     if (pm->has_hero_img) {
         putimage(inner.x, inner.y, &g_hero_img);
@@ -198,13 +198,6 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
             widget_card_draw(showcase[i], sx + i * gap, sy + offset_y, cw, ch, vis);
         }
     }
-
-    desc_r = ui_rect_make(inner.x + 40, inner.y + inner.h - 96, inner.w - 80, 68);
-    ui_draw_panel_box(&desc_r, RGB(18, 36, 28), RGB(54, 98, 74), 10);
-    ui_draw_text_rect(&desc_r,
-                      L"操作说明: 点击手牌选中(普通牌压暗, 炸弹/王炸彩色高亮) · 支持一键理牌与提示",
-                      RGB(205, 224, 212), 16, 0,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 static int scan_visible_rows(const UiRect* list_r)

@@ -1,6 +1,7 @@
 #ifndef DDZ_WIDGETS_HAND_H
 #define DDZ_WIDGETS_HAND_H
 
+#include "widget_glow.h"
 #include "widget_types.h"
 #include "ddz_protocol.h"
 
@@ -19,9 +20,7 @@ typedef struct {
     int    has_mouse_pos;                 /* 是否已记录过鼠标位置 */
     int    last_mouse_x;                  /* 最近一次鼠标 X */
     int    last_mouse_y;                  /* 最近一次鼠标 Y */
-    float  hover_alpha[DDZ_MAX_HAND];     /* 悬停高光渐显/渐隐强度 [0, 1] */
-    int    hover_x[DDZ_MAX_HAND];         /* 每张牌最近一次悬停高光中心 X */
-    int    hover_y[DDZ_MAX_HAND];         /* 每张牌最近一次悬停高光中心 Y */
+    WidgetHoverState hover[DDZ_MAX_HAND]; /* 每张牌的悬停高光动画状态 */
     int    dragging;                      /* 左键是否处于按下滑动选牌状态 */
     int    drag_toggled[DDZ_MAX_HAND];    /* 本次滑动中已翻转过的牌标记 */
     int    drag_prev_x;                   /* 上一次鼠标采样 X */

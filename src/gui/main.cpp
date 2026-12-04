@@ -5,7 +5,7 @@
 #include "page_game.h"
 #include "sound.h"
 #include "settings_store.h"
-#include "widgets/widget_button.h"
+#include "widgets/widget_glow.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -134,7 +134,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     sound_apply_settings(ctx.app.settings.music_volume,
                          ctx.app.settings.sfx_volume,
                          ctx.app.settings.muted);
-    widget_button_set_anim_enabled(ctx.app.settings.anim_enabled);
+    widget_anim_set_enabled(ctx.app.settings.anim_enabled);
     sound_init();
 
     page_menu_init(&ctx.menu, &ctx.app);

@@ -1,19 +1,15 @@
 #ifndef DDZ_WIDGETS_CHECKBOX_H
 #define DDZ_WIDGETS_CHECKBOX_H
 
+#include "widget_glow.h"
 #include "widget_types.h"
 
 typedef struct {
-    UiRect  rect;
-    wchar_t label[64];
-    int     checked;
-    int     hovered;
-    int     enabled;
-    int     hover_x;
-    int     hover_y;
-    int     has_hover_pos;
-    float   hover_start_t;
-    DWORD   hover_change_tick;
+    UiRect           rect;
+    wchar_t          label[64];
+    int              checked;
+    int              enabled;
+    WidgetHoverState hover;
 } WidgetCheckbox;
 
 void widget_checkbox_init(WidgetCheckbox* c, UiRect rect, const wchar_t* label, int checked);
