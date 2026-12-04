@@ -387,6 +387,27 @@ int game_pass(DdzGame* g, int seat, DdzOutbox* out)
     return 0;
 }
 
+int game_timeout_pass(DdzGame* g, int seat, DdzOutbox* out)
+{
+    if (!g) return DDZ_ERR_INTERNAL;
+    if (g->phase != DDZ_PHASE_PLAYING) return DDZ_ERR_BAD_PHASE;
+    if (seat != g->cur) return DDZ_ERR_NOT_YOUR_TURN;
+
+    if (g->last_seat >= 0) {
+        return game_pass(g, seat, out);
+    }
+
+    outbox_add(out, -1, "PASSED %d", seat);
+    g->pass_count = 0;
+    g->last.type = DDZ_COMBO_NONE;
+    g->last.main = 0;
+    g->last.len = 0;
+    g->cur = (seat + 1) % DDZ_NUM_SEATS;
+    ++g->turn_seq;
+    outbox_add(out, -1, "TURN %d 1 -1 0 0 0", g->cur);
+    return 0;
+}
+
 /* ---------------------------------------------------------------- 查询 */
 
 int game_phase(const DdzGame* g)      { return g ? g->phase : DDZ_PHASE_WAITING; }

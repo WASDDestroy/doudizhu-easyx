@@ -210,21 +210,6 @@ static int wait_play_turn(ClientSpy* sp, int n, int seat, int target_count, int 
     return 0;
 }
 
-static int wait_over(ClientSpy* sp, int n, int timeout_ms)
-{
-    DWORD start = GetTickCount();
-    while ((int)(GetTickCount() - start) < timeout_ms) {
-        int i, ok = 1;
-        for (i = 0; i < n; ++i) {
-            poll_spy(&sp[i]);
-            if (sp[i].over_count < 1) ok = 0;
-        }
-        if (ok) return 1;
-        Sleep(5);
-    }
-    return 0;
-}
-
 static int tcp_probe_phase(const char* ip, int port, int* out_phase, int timeout_ms)
 {
     NetConn* c = net_connect(ip, port);
@@ -345,58 +330,79 @@ static void test_3_humans_timeouts(void)
         check(sp[0].last_turn_lead == 1, "landlord first TURN has lead=1");
     }
 
-    /* Scenario 2: Lead play timeout -> auto plays smallest card hand[0] */
-    {
-        int ll = sp[0].landlord_seat;
-        int next_seat = (ll + 1) % DDZ_NUM_SEATS;
-        int ll_hand[DDZ_MAX_HAND];
-        int ll_n = ddz_client_hand(sp[ll].cli, ll_hand, DDZ_MAX_HAND);
-        int expected_card = (ll_n > 0) ? ll_hand[0] : -1;
-        int cur_turn_cnt = sp[0].turn_count;
-        int cur_play_cnt = sp[0].played_count;
-        int cur_hand_cnt = sp[ll].hand_count;
-
-        check(wait_play_turn(sp, DDZ_NUM_SEATS, next_seat, cur_turn_cnt + 1, 2000) == 1,
-              "lead timeout advances TURN to next seat");
-        check(sp[0].played_count == cur_play_cnt + 1, "lead timeout emits PLAYED");
-        check(sp[0].last_played_seat == ll && sp[0].last_played_n == 1 &&
-              sp[0].last_played_card0 == expected_card,
-              "lead timeout auto-plays landlord's smallest card");
-        check(sp[0].last_turn_lead == 0, "next player after lead timeout has lead=0");
-        check(ddz_client_count(sp[0].cli, ll) == 19, "COUNT updated to 19 after lead timeout");
-        check(sp[ll].hand_count > cur_hand_cnt && ddz_client_hand(sp[ll].cli, ll_hand, DDZ_MAX_HAND) == 19,
-              "landlord HAND updated to 19 cards after lead timeout");
-    }
-
-    /* Scenario 1: Two follow play timeouts -> auto PASS x2 -> lead returns */
+    /* Scenario 2: Lead play timeout -> auto PASS (no cards played), lead transfers to next seat */
     {
         int ll = sp[0].landlord_seat;
         int s1 = (ll + 1) % DDZ_NUM_SEATS;
         int s2 = (ll + 2) % DDZ_NUM_SEATS;
-        int t_cnt = sp[0].turn_count;
-        int p_cnt = sp[0].passed_count;
+        int ll_hand[DDZ_MAX_HAND];
+        int cur_turn_cnt = sp[0].turn_count;
+        int cur_play_cnt = sp[0].played_count;
+        int cur_pass_cnt = sp[0].passed_count;
+        int cur_hand_cnt = sp[ll].hand_count;
 
-        check(wait_play_turn(sp, DDZ_NUM_SEATS, s2, t_cnt + 1, 2000) == 1,
-              "first follow timeout advances TURN to s2");
-        check(sp[0].passed_count == p_cnt + 1 && sp[0].last_passed_seat == s1,
-              "first follow timeout emits PASSED for s1");
-        check(sp[0].last_turn_lead == 0, "s2 TURN still has lead=0");
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, s1, cur_turn_cnt + 1, 2000) == 1,
+              "lead timeout advances TURN to next seat");
+        check(sp[0].passed_count == cur_pass_cnt + 1 && sp[0].last_passed_seat == ll,
+              "lead timeout emits PASSED for landlord");
+        check(sp[0].played_count == cur_play_cnt, "lead timeout does not emit PLAYED");
+        check(sp[0].last_turn_lead == 1, "next seat after lead timeout receives lead=1");
+        check(ddz_client_count(sp[0].cli, ll) == 20, "landlord COUNT remains 20 after lead timeout");
+        check(sp[ll].hand_count == cur_hand_cnt && ddz_client_hand(sp[ll].cli, ll_hand, DDZ_MAX_HAND) == 20,
+              "landlord HAND remains 20 cards after lead timeout");
 
-        check(wait_play_turn(sp, DDZ_NUM_SEATS, ll, t_cnt + 2, 2000) == 1,
-              "second follow timeout returns TURN to landlord");
-        check(sp[0].passed_count == p_cnt + 2 && sp[0].last_passed_seat == s2,
-              "second follow timeout emits PASSED for s2");
-        check(sp[0].last_turn_lead == 1, "TURN back to landlord has lead=1");
+        /* Consecutive lead timeout: s1 also times out -> lead transfers to s2 */
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, s2, cur_turn_cnt + 2, 2000) == 1,
+              "consecutive lead timeout advances TURN to s2");
+        check(sp[0].passed_count == cur_pass_cnt + 2 && sp[0].last_passed_seat == s1,
+              "consecutive lead timeout emits PASSED for s1");
+        check(sp[0].played_count == cur_play_cnt, "consecutive lead timeout does not emit PLAYED");
+        check(sp[0].last_turn_lead == 1, "s2 receives lead=1 after consecutive lead timeout");
     }
 
-    /* Scenario 7: Landlord plays down to 1 card (with farmers passing), then times out on final card */
+    /* Scenario 1: s2 plays 1 card, then two follow play timeouts -> auto PASS x2 -> lead returns to s2 */
+    {
+        int ll = sp[0].landlord_seat;
+        int s1 = (ll + 1) % DDZ_NUM_SEATS;
+        int s2 = (ll + 2) % DDZ_NUM_SEATS;
+        int s2_hand[DDZ_MAX_HAND];
+        int s2_n = ddz_client_hand(sp[s2].cli, s2_hand, DDZ_MAX_HAND);
+        int t_cnt = sp[0].turn_count;
+        int p_cnt = sp[0].passed_count;
+        int pl_cnt = sp[0].played_count;
+
+        check(s2_n == 17, "s2 has 17 cards before playing");
+        ddz_client_play(sp[s2].cli, &s2_hand[0], 1);
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, ll, t_cnt + 1, 2000) == 1,
+              "s2 play advances TURN to landlord");
+        check(sp[0].played_count == pl_cnt + 1, "s2 play emits PLAYED");
+        check(sp[0].last_turn_lead == 0, "landlord follow TURN has lead=0");
+
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, s1, t_cnt + 2, 2000) == 1,
+              "first follow timeout advances TURN to s1");
+        check(sp[0].passed_count == p_cnt + 1 && sp[0].last_passed_seat == ll,
+              "first follow timeout emits PASSED for landlord");
+        check(sp[0].last_turn_lead == 0, "s1 TURN still has lead=0");
+
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, s2, t_cnt + 3, 2000) == 1,
+              "second follow timeout returns TURN to s2");
+        check(sp[0].passed_count == p_cnt + 2 && sp[0].last_passed_seat == s1,
+              "second follow timeout emits PASSED for s1");
+        check(sp[0].last_turn_lead == 1, "TURN back to s2 has lead=1");
+
+        /* Have s2 pass lead to landlord via manual play + passes, or have s2 timeout to ll */
+        check(wait_play_turn(sp, DDZ_NUM_SEATS, ll, t_cnt + 4, 2000) == 1,
+              "s2 lead timeout transfers lead=1 back to landlord");
+    }
+
+    /* Scenario 7: Landlord plays down to 1 card (with farmers passing), then times out on final card -> PASS, no OVER */
     {
         int ll = sp[0].landlord_seat;
         int s1 = (ll + 1) % DDZ_NUM_SEATS;
         int s2 = (ll + 2) % DDZ_NUM_SEATS;
         int step_idx;
 
-        for (step_idx = 0; step_idx < 18; ++step_idx) {
+        for (step_idx = 0; step_idx < 19; ++step_idx) {
             int ll_hand[DDZ_MAX_HAND];
             int hn = ddz_client_hand(sp[ll].cli, ll_hand, DDZ_MAX_HAND);
             int cur_t = sp[0].turn_count;
@@ -411,14 +417,24 @@ static void test_3_humans_timeouts(void)
 
         check(ddz_client_count(sp[0].cli, ll) == 1, "landlord reduced to final 1 card");
 
-        /* Do nothing on landlord's final card: timeout should play it and end round */
-        check(wait_over(sp, DDZ_NUM_SEATS, 2000) == 1,
-              "lead timeout on final card emits OVER on all 3 clients");
+        /* Do nothing on landlord's final card: timeout should PASS (not auto-play or end round) */
         {
+            int cur_t = sp[0].turn_count;
+            int cur_play = sp[0].played_count;
+            int cur_pass = sp[0].passed_count;
             int probe_phase = -1;
+
+            check(wait_play_turn(sp, DDZ_NUM_SEATS, s1, cur_t + 1, 2000) == 1,
+                  "final-card lead timeout advances TURN to s1");
+            check(sp[0].passed_count == cur_pass + 1 && sp[0].last_passed_seat == ll,
+                  "final-card lead timeout emits PASSED for landlord");
+            check(sp[0].played_count == cur_play, "final-card lead timeout does not auto-play");
+            check(sp[0].over_count == 0, "final-card lead timeout does not emit OVER");
+            check(ddz_client_count(sp[0].cli, ll) == 1, "landlord still holds 1 card after timeout PASS");
+            check(sp[0].last_turn_lead == 1, "s1 receives lead=1 after landlord final-card timeout PASS");
             check(tcp_probe_phase("127.0.0.1", TEST_TIMEOUT_PORT_1, &probe_phase, 2000) == 1 &&
-                  probe_phase == DDZ_PHASE_WAITING,
-                  "server returns to DDZ_PHASE_WAITING after final-card timeout OVER");
+                  probe_phase == DDZ_PHASE_PLAYING,
+                  "server stays in DDZ_PHASE_PLAYING after final-card timeout PASS");
         }
     }
 
@@ -488,6 +504,8 @@ static void test_invalid_cmd_does_not_reset_timer(void)
         /* Original 600ms timer from t0 should fire before t0 + 820ms (reset would take 950ms+) */
         check(wait_play_turn(sp, DDZ_NUM_SEATS, 1, cur_t + 1, 470) == 1,
               "turn still times out on original deadline without reset");
+        check(sp[0].passed_count == 1 && sp[0].played_count == 0 && sp[0].last_turn_lead == 1,
+              "timeout emits PASSED and transfers lead=1 without playing cards");
         {
             DWORD total_dt = GetTickCount() - t0;
             check(total_dt < 850u, "timeout elapsed < 850ms proving timer was not reset");
@@ -536,13 +554,17 @@ static void test_human_timeout_hands_off_to_bot(void)
     ddz_client_bid(sp[0].cli, 3);
     check(wait_play_turn(sp, 1, 0, 1, 2000) == 1, "human leads in PLAYING");
 
-    /* Wait for human timeout (250ms) -> turn passes to seat 1 (Bot2) */
+    /* Wait for human timeout (250ms) -> PASS, turn passes to seat 1 (Bot2) with lead=1 */
     check(wait_play_turn(sp, 1, 1, 2, 2000) == 1,
           "human lead timeout advances turn to bot seat 1");
+    check(sp[0].passed_count == 1 && sp[0].played_count == 0 && sp[0].last_turn_lead == 1,
+          "human lead timeout emits PASSED and gives bot seat 1 lead=1");
 
-    /* Now wait for Bot2 to act (1000..5000ms) -> turn moves to seat 2 */
+    /* Now wait for Bot2 to act (1000..5000ms) -> Bot2 plays and turn moves to seat 2 with lead=0 */
     check(wait_play_turn(sp, 1, 2, 3, 7000) == 1,
           "bot seat 1 acts normally after human timeout");
+    check(sp[0].played_count == 1 && sp[0].last_played_seat == 1 && sp[0].last_turn_lead == 0,
+          "bot seat 1 plays card as lead and advances to seat 2 with lead=0");
 
     ddz_client_free(sp[0].cli);
     ddz_server_stop(srv);

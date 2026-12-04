@@ -52,6 +52,7 @@ void     game_abort(DdzGame* g);
 int      game_bid(DdzGame* g, int seat, int score, DdzOutbox* out);
 int      game_play(DdzGame* g, int seat, const int* cards, int n, DdzOutbox* out);
 int      game_pass(DdzGame* g, int seat, DdzOutbox* out);
+int      game_timeout_pass(DdzGame* g, int seat, DdzOutbox* out);
 
 /* 查询（room 用来判断"现在该不该让 bot 动"） */
 int      game_phase(const DdzGame* g);

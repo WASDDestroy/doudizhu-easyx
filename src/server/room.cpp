@@ -414,24 +414,9 @@ static void drive_turn_timeout(DdzServer* s)
         flush(s);
         after_action(s);
     } else if (ph == DDZ_PHASE_PLAYING) {
-        if (!game_is_lead(s->game)) {
-            vlog(s, "[timeout] seat %d play timeout -> auto pass", t);
-            rc = game_pass(s->game, t, s->out);
-            if (rc != 0) return;
-        } else {
-            int hand[DDZ_MAX_HAND];
-            int cards[DDZ_MAX_HAND];
-            int hand_n = game_hand(s->game, t, hand, DDZ_MAX_HAND);
-            int n = ddz_hint(hand, hand_n, NULL, cards, DDZ_MAX_HAND);
-            if (n <= 0 && hand_n > 0) {
-                cards[0] = hand[0];
-                n = 1;
-            }
-            if (n <= 0) return;
-            vlog(s, "[timeout] seat %d lead timeout -> auto play card %d", t, cards[0]);
-            rc = game_play(s->game, t, cards, n, s->out);
-            if (rc != 0) return;
-        }
+        vlog(s, "[timeout] seat %d play timeout -> auto pass", t);
+        rc = game_timeout_pass(s->game, t, s->out);
+        if (rc != 0) return;
         flush(s);
         after_action(s);
     } else {

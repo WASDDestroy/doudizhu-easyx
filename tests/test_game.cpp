@@ -191,6 +191,24 @@ int main(void)
         (void)buf;
     }
 
+    /* 首出手动 PASS 仍被拒绝，但超时 PASS (game_timeout_pass) 可将首出权移交下一家 */
+    {
+        unsigned seq_lead = game_turn_seq(g);
+        check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "manual pass on lead still returns MUST_BEAT");
+        check(game_turn_seq(g) == seq_lead, "turn_seq unchanged after rejected lead pass");
+
+        outbox_reset(out);
+        check(game_timeout_pass(g, 2, out) == 0, "game_timeout_pass succeeds on lead");
+        check(game_hand_count(g, 2) == 19, "hand unchanged after lead timeout pass");
+        check(game_turn(g) == 0, "turn advances to seat0 after lead timeout pass");
+        check(game_is_lead(g) == 1, "next seat receives lead=1 after lead timeout pass");
+        check(game_turn_seq(g) == seq_lead + 1u, "turn_seq increments on lead timeout pass");
+        check(out->n == 2 &&
+              strcmp(out->line[0], "PASSED 2") == 0 &&
+              strcmp(out->line[1], "TURN 0 1 -1 0 0 0") == 0,
+              "game_timeout_pass emits PASSED 2 and TURN 0 1 -1 0 0 0");
+    }
+
     /* ---------------- 叫分：全不叫应流局重发 ---------------- */
     printf("[redeal]\n");
     game_start(g, out);
