@@ -252,6 +252,16 @@ static void on_line(DdzClient* c, char* line)
             char* rest = p;
             snprintf(e.text, sizeof(e.text), "%s", rest ? rest : "");
         }
+    } else if (strcmp(cmd, "REMATCH_REQ") == 0) {
+        int seat = toi(next_tok(&p), -1);
+        char* nick = next_tok(&p);
+        e.type = DDZ_EV_REMATCH_REQ;
+        e.seat = seat;
+        if (nick && *nick) {
+            snprintf(e.text, sizeof(e.text), "%s", nick);
+        } else if (seat >= 0 && seat < DDZ_NUM_SEATS && c->nick[seat][0] != '\0') {
+            snprintf(e.text, sizeof(e.text), "%s", c->nick[seat]);
+        }
     } else if (strcmp(cmd, "PONG") == 0) {
         LeaveCriticalSection(&c->mu);
         return;

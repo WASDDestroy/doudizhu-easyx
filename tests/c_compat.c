@@ -41,5 +41,5 @@ int ddz_c_compat_probe(void)
     r.occupied = 0;
 
     return c.type + e.type + v.seat + cfg.port + r.port +
-           DDZ_BID_TIMEOUT_SEC + DDZ_PLAY_TIMEOUT_SEC;
+           DDZ_BID_TIMEOUT_SEC + DDZ_PLAY_TIMEOUT_SEC + DDZ_EV_REMATCH_REQ;
 }

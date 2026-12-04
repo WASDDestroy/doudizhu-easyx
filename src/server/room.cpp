@@ -45,6 +45,7 @@ struct DdzServer {
     HANDLE          th;
     char            err[256];
     int             round_no;
+    int             awaiting_rematch;
     unsigned        seed_used;
 
     int             bot_wait_active;
@@ -160,6 +161,21 @@ static void broadcast(DdzServer* s, const char* fmt, ...)
     va_end(ap);
 
     for (k = 0; k < DDZ_NUM_SEATS; ++k) deliver(s, k, buf);
+}
+
+static void broadcast_except(DdzServer* s, int exclude_seat, const char* fmt, ...)
+{
+    char buf[DDZ_LINE_MAX];
+    va_list ap;
+    int k;
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+
+    for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+        if (k != exclude_seat) deliver(s, k, buf);
+    }
 }
 
 /* ------------------------------------------------------------- 解析 */
@@ -301,6 +317,7 @@ static void check_start(DdzServer* s)
     }
 
     ++s->round_no;
+    s->awaiting_rematch = 0;
     vlog(s, "[room] round %d start", s->round_no);
     game_start(s->game, s->out);
     flush(s);
@@ -321,6 +338,7 @@ static void after_action(DdzServer* s)
         clear_turn_timer(s);
         reset_ready(s);
         game_abort(s->game);
+        s->awaiting_rematch = 1;
     }
 }
 
@@ -524,7 +542,21 @@ static void on_disconnect(DdzServer* s, int seat)
         clear_turn_timer(s);
         game_abort(s->game);
         reset_ready(s);
+        s->awaiting_rematch = 0;
         broadcast(s, "INFO aborted: player left");
+    }
+    {
+        int k;
+        int any_human = 0;
+        for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+            if (s->joined[k]) {
+                any_human = 1;
+                break;
+            }
+        }
+        if (!any_human) {
+            s->awaiting_rematch = 0;
+        }
     }
     flush(s);
 }
@@ -590,11 +622,18 @@ static void handle_line(DdzServer* s, int seat, char* line)
     }
 
     if (strcmp(cmd, "READY") == 0) {
+        int was_ready;
         if (game_phase(s->game) != DDZ_PHASE_WAITING) {
             send_err(s, seat, DDZ_ERR_BAD_PHASE);
             return;
         }
+        was_ready = s->ready[seat];
         s->ready[seat] = 1;
+        if (s->awaiting_rematch && !was_ready) {
+            const char* who = s->nick[seat][0] ? s->nick[seat] : "-";
+            vlog(s, "[room] seat %d (%s) requested rematch", seat, who);
+            broadcast_except(s, seat, "REMATCH_REQ %d %s", seat, who);
+        }
         check_start(s);
         return;
     }
@@ -944,6 +983,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     s->fill_bots_req = 0;
     s->th = NULL;
     s->round_no = 0;
+    s->awaiting_rematch = 0;
 
     s->out = (DdzOutbox*)calloc(1, sizeof(DdzOutbox));
     s->seed_used = s->cfg.seed ? s->cfg.seed : (unsigned)time(NULL);

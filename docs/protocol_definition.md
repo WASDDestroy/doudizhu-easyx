@@ -119,6 +119,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `PASSED` | `PASSED <seat>` | 有人过牌 | 全体 |
 | `MULT` | `MULT <value>` | 倍数变化（炸弹/王炸） | 全体 |
 | `OVER` | `OVER <side> <seat> <base> <mult> <s0> <s1> <s2>` | 一局结束 | 全体 |
+| `REMATCH_REQ` | `REMATCH_REQ <seat> <nick>` | 一局正常结束后某玩家首次发送 `READY` 发起再来一局申请 | 除发起者外的其他客户端 |
 | `STATE` | `STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm> <ll>` | 回应 `SYNC` | 该客户端 |
 | `ERR` | `ERR <code> <TEXT>` | 请求被拒绝 | 该客户端 |
 | `PONG` | `PONG` | 回应 `PING` | 该客户端 |
@@ -157,6 +158,13 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 - `seat`：最后一个出完牌的座位（用于展示）
 - `base`：底分；`mult`：最终倍数
 - `s0 s1 s2`：三家得分。**当前为 stub，一律 0**（但 `base`/`mult` 是真实值，后续接计分不用改协议）
+
+**`REMATCH_REQ <seat> <nick>`**：
+- 仅在一局正常结束（已发送 `OVER`）之后、下一局尚未开始（`START`）之前，收到某人类玩家座位在本局结束后的**首次** `READY` 时触发（首局开局前的初始 `WAITING` 阶段或中途有人断线中止牌局后不触发）。
+- `seat ∈ {0, 1, 2}` 为发起再来一局申请的座位号；`nick` 为该玩家的 UTF-8 昵称（不含空白字符；若为空则回退为 `-`）。
+- 仅向 `k != seat` 的其他已连接客户端广播，**不回传**给发起请求的客户端本人。
+- 同一座位在已准备状态下重复发送 `READY` 保持幂等，**不会**重复广播 `REMATCH_REQ`。
+- 若该次 `READY` 刚好使全桌满足开局条件，服务端先向其他客户端发送 `REMATCH_REQ <seat> <nick>`，随即广播 `START`。
 
 **`ERR <code> <TEXT>`**：`TEXT` 为单个 ASCII token（无空格），如 `ERR 2003 CANNOT_BEAT`。见 §6。
 
@@ -398,3 +406,4 @@ S→landlord  ERR 2004 MUST_BEAT
 | v1.2 | 新增牌型 `type 13`：四带二（4 张同点数 + 2 张任意单牌，6 张）。字段与消息格式不变 |
 | v1.3 | 新增局域网房间探测指令 `PROBE` 与应答 `ROOM`（支持 TCP 未入座探测与同端口 UDP 广播发现） |
 | v1.4 | 新增服务端单回合超时自动推进：叫分默认 20s 自动不叫，出牌默认 30s 统一自动 `PASS`（首出超时广播 `PASSED` 并将首出权移交下一家，不自动出牌）；协议版本号仍为 `1` |
+| v1.5 | 新增再来一局申请广播 `REMATCH_REQ <seat> <nick>`：一局正常结束后收到玩家首次 `READY` 时，向除发起者外的其他客户端广播该消息；协议版本号仍为 `1` |

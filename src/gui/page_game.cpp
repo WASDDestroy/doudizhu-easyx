@@ -354,6 +354,79 @@ static void show_toast(PageGame* pg, const wchar_t* msg)
     pg->toast_expire_tick = GetTickCount() + 2600;
 }
 
+static void clear_rematch_requests(PageGame* pg)
+{
+    int i;
+    if (!pg) return;
+    pg->rematch_order_n = 0;
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        pg->seat_rematch_req[i] = 0;
+        pg->seat_rematch_nick[i][0] = L'\0';
+        pg->rematch_order[i] = -1;
+    }
+}
+
+static void remove_rematch_request_seat(PageGame* pg, int seat)
+{
+    int i;
+    int write_idx = 0;
+    if (!pg || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    pg->seat_rematch_req[seat] = 0;
+    pg->seat_rematch_nick[seat][0] = L'\0';
+    for (i = 0; i < pg->rematch_order_n && i < DDZ_NUM_SEATS; ++i) {
+        if (pg->rematch_order[i] != seat) {
+            pg->rematch_order[write_idx++] = pg->rematch_order[i];
+        }
+    }
+    pg->rematch_order_n = write_idx;
+    for (i = write_idx; i < DDZ_NUM_SEATS; ++i) {
+        pg->rematch_order[i] = -1;
+    }
+}
+
+static void format_rematch_banner_text(const PageGame* pg, wchar_t* out, int cap)
+{
+    int i;
+    int pos = 0;
+    int listed = 0;
+
+    if (!out || cap <= 0) return;
+    out[0] = L'\0';
+    if (!pg || pg->rematch_order_n <= 0) return;
+
+    for (i = 0; i < pg->rematch_order_n && i < DDZ_NUM_SEATS; ++i) {
+        int s = pg->rematch_order[i];
+        const wchar_t* name;
+        int w;
+        if (s < 0 || s >= DDZ_NUM_SEATS || !pg->seat_rematch_req[s]) continue;
+        name = pg->seat_rematch_nick[s][0]
+             ? pg->seat_rematch_nick[s]
+             : (pg->seat_names[s][0] ? pg->seat_names[s] : L"玩家");
+        if (listed > 0) {
+            if (pos + 2 >= cap) break;
+            w = swprintf(out + pos, (size_t)(cap - pos), L"、");
+            if (w > 0) pos += w;
+            else break;
+        }
+        if (pos + 2 >= cap) break;
+        w = swprintf(out + pos, (size_t)(cap - pos), L"%ls", name);
+        if (w > 0) pos += w;
+        else break;
+        ++listed;
+    }
+
+    if (listed == 0) {
+        out[0] = L'\0';
+        return;
+    }
+    if (pos < cap) {
+        int w = swprintf(out + pos, (size_t)(cap - pos), L" 发起再来一局申请");
+        if (w < 0) out[cap - 1] = L'\0';
+    } else {
+        out[cap - 1] = L'\0';
+    }
+}
+
 static void toggle_mute(PageGame* pg, AppState* app)
 {
     if (!pg || !app) return;
@@ -492,6 +565,7 @@ static void reset_table_state(PageGame* pg)
     pg->quit_confirm_open = 0;
     pg->toast_msg[0] = L'\0';
     pg->toast_expire_tick = 0;
+    clear_rematch_requests(pg);
     wcsncpy(pg->status_banner, L"正在连接牌桌...", 127);
     pg->status_banner[127] = L'\0';
 }
@@ -850,6 +924,7 @@ void page_game_stop(PageGame* pg, AppState* app)
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
         widget_timer_stop(&pg->timer);
+        clear_rematch_requests(pg);
     }
 }
 
@@ -901,6 +976,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_occupied[e->seat] = 0;
             pg->seat_names[e->seat][0] = L'\0';
+            remove_rematch_request_seat(pg, e->seat);
         }
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
@@ -908,6 +984,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         break;
 
     case DDZ_EV_START:
+        clear_rematch_requests(pg);
         pg->round_over = 0;
         pg->ready_sent = 0;
         pg->btn_ready.enabled = 1;
@@ -1083,6 +1160,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_OVER:
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
+        clear_rematch_requests(pg);
         pg->round_over = 1;
         pg->ready_sent = 0;
         pg->btn_again.enabled = 1;
@@ -1121,10 +1199,46 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         sound_play(SND_ERROR);
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
+        clear_rematch_requests(pg);
         pg->disconnected = 1;
         widget_timer_stop(&pg->timer);
         wcsncpy(pg->status_banner, L"连接已断开，请返回主菜单", 127);
         show_toast(pg, L"与服务器断开连接");
+        break;
+
+    case DDZ_EV_REMATCH_REQ:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            int my_seat = app->client ? ddz_client_my_seat(app->client) : -1;
+            if (e->seat != my_seat) {
+                wchar_t wname[DDZ_NICK_LEN];
+                wname[0] = L'\0';
+                if (e->text[0] != '\0') {
+                    ui_utf8_to_wide(e->text, wname, DDZ_NICK_LEN);
+                    if (pg->seat_names[e->seat][0] == L'\0') {
+                        wcsncpy(pg->seat_names[e->seat], wname, DDZ_NICK_LEN - 1);
+                        pg->seat_names[e->seat][DDZ_NICK_LEN - 1] = L'\0';
+                    }
+                }
+                if (wname[0] == L'\0') {
+                    if (pg->seat_names[e->seat][0] != L'\0') {
+                        wcsncpy(wname, pg->seat_names[e->seat], DDZ_NICK_LEN - 1);
+                        wname[DDZ_NICK_LEN - 1] = L'\0';
+                    } else {
+                        wcsncpy(wname, L"玩家", DDZ_NICK_LEN - 1);
+                        wname[DDZ_NICK_LEN - 1] = L'\0';
+                    }
+                }
+                if (!pg->seat_rematch_req[e->seat]) {
+                    pg->seat_rematch_req[e->seat] = 1;
+                    wcsncpy(pg->seat_rematch_nick[e->seat], wname, DDZ_NICK_LEN - 1);
+                    pg->seat_rematch_nick[e->seat][DDZ_NICK_LEN - 1] = L'\0';
+                    if (pg->rematch_order_n < DDZ_NUM_SEATS) {
+                        pg->rematch_order[pg->rematch_order_n++] = e->seat;
+                    }
+                }
+                sound_play(SND_TURN);
+            }
+        }
         break;
 
     default:
@@ -1661,6 +1775,8 @@ static void fill_avatar_for_seat(WidgetAvatar* av, const PageGame* pg, DdzClient
                    turn == seat);
     av->show_count = (phase == DDZ_PHASE_BIDDING || phase == DDZ_PHASE_PLAYING);
     av->card_count = (cli && seat >= 0) ? ddz_client_count(cli, seat) : 0;
+    av->rematch_req = (pg->round_over && seat >= 0 && seat < DDZ_NUM_SEATS)
+                    ? pg->seat_rematch_req[seat] : 0;
     av->avatar_seed = (seat >= 0) ? (seat + 1) : 0;
     if (av->occupied && seat >= 0 && pg->seat_names[seat][0] != L'\0') {
         wcsncpy(av->name, pg->seat_names[seat], 63);
@@ -1860,6 +1976,20 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         draw_glow_panel_box(&br, RGB(18, 44, 32), RGB(68, 118, 88), 14, &pg->banner_hover);
         ui_draw_text_rect(&br, dealing ? L"正在发牌..." : pg->status_banner, UI_COL_TEXT, 18, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        if (!dealing && pg->round_over && !pg->disconnected && pg->rematch_order_n > 0) {
+            wchar_t rematch_buf[160];
+            format_rematch_banner_text(pg, rematch_buf, 160);
+            if (rematch_buf[0] != L'\0') {
+                int compact = (ui_px_to_dp(pg->gs.win_h) < 660) ? 1 : 0;
+                int rh = ui_dp(compact ? 32 : 36);
+                int ry = br.y + br.h + ui_dp(compact ? 6 : 10);
+                UiRect rr = ui_rect_make(br.x, ry, br.w, rh);
+                ui_draw_panel_box(&rr, RGB(48, 42, 24), UI_COL_ACCENT, 12);
+                ui_draw_text_rect(&rr, rematch_buf, UI_COL_ACCENT_HOVER, compact ? 15 : 16, 1,
+                                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+        }
     }
 
     /* Avatars */

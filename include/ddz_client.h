@@ -48,7 +48,8 @@ enum {
     DDZ_EV_OVER,          /* seat = 赢家座位；value = 胜利方 0农民 1地主 */
     DDZ_EV_ERROR,         /* value = 错误码 */
     DDZ_EV_DISCONNECTED,  /* 连接已断 */
-    DDZ_EV_INFO           /* 调试信息，可忽略 */
+    DDZ_EV_INFO,          /* 调试信息，可忽略 */
+    DDZ_EV_REMATCH_REQ    /* seat = 发起再来一局申请的座位；text = 发起申请的用户昵称 */
 };
 
 typedef struct {

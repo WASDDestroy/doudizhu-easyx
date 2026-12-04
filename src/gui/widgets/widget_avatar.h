@@ -15,6 +15,7 @@ typedef struct {
     int              card_count;
     int              show_count;
     int              no_low_warn;
+    int              rematch_req;
     int              avatar_seed;
     WidgetHoverState hover;
 } WidgetAvatar;

@@ -116,6 +116,10 @@ typedef struct {
     wchar_t      status_banner[128];
     wchar_t      toast_msg[128];
     DWORD        toast_expire_tick;
+    int          seat_rematch_req[DDZ_NUM_SEATS];
+    wchar_t      seat_rematch_nick[DDZ_NUM_SEATS][DDZ_NICK_LEN];
+    int          rematch_order[DDZ_NUM_SEATS];
+    int          rematch_order_n;
     char         host_ip_display[64];
 } PageGame;
 

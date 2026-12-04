@@ -154,6 +154,10 @@ static void handle(const DdzEvent* e, int* rounds_done, int want_rounds)
         printf("[disconnected]\n");
         break;
 
+    case DDZ_EV_REMATCH_REQ:
+        printf("[rematch] seat %d (%s) requested rematch\n", e->seat, e->text);
+        break;
+
     default:
         break;
     }

@@ -200,4 +200,30 @@ void widget_avatar_draw(const WidgetAvatar* a)
                               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
+
+    /* Post-game rematch request badge for opponents */
+    if (!a->is_self && a->occupied && !a->show_count && a->rematch_req) {
+        int badge_h = ui_dp(22);
+        int pad8 = ui_dp(8);
+        UiRect req_r = ui_rect_make(box.x + pad8, box.y + box.h - ui_dp(30),
+                                    box.w - pad8 * 2, badge_h);
+        COLORREF req_fill = RGB(54, 46, 22);
+        COLORREF req_bdr = UI_COL_ACCENT;
+
+        ui_draw_panel_box(&req_r, req_fill, req_bdr, 8);
+        if (glow_alpha > 0.001f) {
+            WidgetGlowParams gp;
+            widget_glow_params_init(&gp, glow_alpha);
+            gp.corner_r = ui_dp(4);
+            gp.inclusive_end = 1;
+            gp.radius = glow_rad;
+            gp.match_count = 1;
+            gp.match_cols[0] = req_fill;
+            gp.match_cols[1] = req_bdr;
+            widget_glow_apply_rect(&req_r, a->hover.hover_x, a->hover.hover_y, &gp);
+        }
+
+        ui_draw_text_rect(&req_r, L"申请再来一局", UI_COL_ACCENT_HOVER, 13, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }
