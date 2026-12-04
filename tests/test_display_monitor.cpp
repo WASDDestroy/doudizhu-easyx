@@ -52,9 +52,14 @@ static void test_host_enumerate(void)
     for (i = 0; i < list.count; ++i) {
         check(list.items[i].width > 0 && list.items[i].height > 0,
               "monitor dimensions positive");
+        check(list.items[i].refresh_hz >= 24 && list.items[i].refresh_hz <= 1000,
+              "monitor refresh_hz in sane range");
         check(list.items[i].label[0] != L'\0',
               "monitor label non-empty");
     }
+    check(display_monitor_query_hwnd_refresh_hz(NULL) >= 24 &&
+          display_monitor_query_hwnd_refresh_hz(NULL) <= 1000,
+          "null hwnd refresh_hz query in sane range");
 }
 
 static void test_sort_and_finalize(void)
@@ -175,7 +180,10 @@ static void test_settings_roundtrip(void)
     settings_store_defaults(&s1);
     check(s1.monitor_idx == -1 && s1.monitor_device[0] == '\0',
           "default monitor preference is auto");
+    check(s1.fps_limit_idx == 1,
+          "default fps_limit_idx is 1 (60 FPS)");
 
+    s1.fps_limit_idx = 4;
     s1.screen_mode = 1;
     s1.resolution_idx = 2;
     s1.monitor_idx = 1;
@@ -186,6 +194,8 @@ static void test_settings_roundtrip(void)
           "save settings with monitor preference");
     check(settings_store_load_file(&s2, tmp_path) == 1,
           "load settings with monitor preference");
+    check(s2.fps_limit_idx == 4,
+          "fps_limit_idx round-trip");
     check(s2.screen_mode == 1 && s2.resolution_idx == 2,
           "screen_mode and resolution_idx round-trip");
     check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
@@ -199,10 +209,21 @@ static void test_settings_roundtrip(void)
     }
     check(settings_store_load_file(&s2, legacy_path) == 1,
           "load legacy settings file");
+    check(s2.fps_limit_idx == 1,
+          "legacy settings default fps_limit_idx to 1");
     check(s2.monitor_idx == -1 && s2.monitor_device[0] == '\0',
           "legacy settings default to auto monitor");
     check(s2.screen_mode == 2 && s2.music_volume == 55,
           "legacy settings preserve other fields");
+
+    /* Sanitize out-of-range fps_limit_idx */
+    s2.fps_limit_idx = -5;
+    settings_store_sanitize(&s2);
+    check(s2.fps_limit_idx == 0, "sanitize clamps negative fps_limit_idx to 0");
+
+    s2.fps_limit_idx = 99;
+    settings_store_sanitize(&s2);
+    check(s2.fps_limit_idx == 4, "sanitize clamps high fps_limit_idx to 4");
 
     /* Sanitize out-of-range monitor_idx and clears device when auto */
     s2.monitor_idx = -99;

@@ -28,17 +28,17 @@ typedef struct {
     int    is_bomb;
     int    from_self;
     UiRect src_rects[DDZ_MAX_HAND];
-    DWORD  start_tick;
-    DWORD  duration_ms;
-    DWORD  stagger_ms;
+    double start_ms;
+    double duration_ms;
+    double stagger_ms;
 } PlayCardAnim;
 
 typedef struct {
-    int   active;
-    int   card_count;        /* cards dealt per seat (17) */
-    DWORD start_tick;
-    DWORD last_sfx_tick;
-    int   deferred_bid_turn; /* 1 if BID_TURN arrived while dealing */
+    int    active;
+    int    card_count;        /* cards dealt per seat (17) */
+    double start_ms;
+    double last_sfx_ms;
+    int    deferred_bid_turn; /* 1 if BID_TURN arrived while dealing */
 } DealAnim;
 
 typedef struct {

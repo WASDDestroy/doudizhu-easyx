@@ -178,7 +178,7 @@ void widget_dropdown_draw_base(const WidgetDropdown* d)
                       d->expanded ? UI_COL_ACCENT : UI_COL_BORDER,
                       6);
 
-    glow_t = widget_hover_eval(&d->hover, d->enabled, GetTickCount());
+    glow_t = widget_hover_eval(&d->hover, d->enabled, ui_time_now_ms());
     if (d->hover.has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
@@ -220,13 +220,13 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
     UiRect pop;
     int i;
     int item_h = 30;
-    DWORD now;
+    double now;
 
     if (!d || !d->expanded || d->option_count <= 0) return;
 
     pop = dropdown_popup_rect(d);
     ui_draw_panel_box(&pop, RGB(34, 44, 62), UI_COL_ACCENT, 6);
-    now = GetTickCount();
+    now = ui_time_now_ms();
 
     for (i = 0; i < d->option_count; ++i) {
         UiRect item_r = ui_rect_make(pop.x + 2, pop.y + i * item_h + 1,

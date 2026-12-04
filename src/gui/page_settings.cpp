@@ -12,10 +12,11 @@ enum {
     ID_SET_SFX        = 202,
     ID_SET_MUTE       = 203,
     ID_SET_ANIM       = 204,
-    ID_SET_SCREEN     = 205,
-    ID_SET_MONITOR    = 206,
-    ID_SET_RESOLUTION = 207,
-    ID_SET_BACK       = 208
+    ID_SET_FPS_LIMIT  = 205,
+    ID_SET_SCREEN     = 206,
+    ID_SET_MONITOR    = 207,
+    ID_SET_RESOLUTION = 208,
+    ID_SET_BACK       = 209
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -215,7 +216,7 @@ static void settings_right_draw(const UiRect* r, void* user)
     const AppState* app;
     const PageSettings* ps;
     UiRect hdr_r, audio_box, video_box;
-    wchar_t buf[384];
+    wchar_t buf[448];
 
     if (!ctx || !ctx->app) return;
     app = ctx->app;
@@ -244,14 +245,17 @@ static void settings_right_draw(const UiRect* r, void* user)
     ui_draw_panel_box(&video_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     {
         UiRect title_r = ui_rect_make(video_box.x + 18, video_box.y + 14, video_box.w - 36, 28);
-        UiRect info_r = ui_rect_make(video_box.x + 18, video_box.y + 46, video_box.w - 36, 120);
+        UiRect info_r = ui_rect_make(video_box.x + 18, video_box.y + 46, video_box.w - 36, 136);
         UiRenderState rs;
         int sm = app->settings.screen_mode;
         int ae = app->settings.anim_enabled ? 1 : 0;
+        int fps_idx = clamp_range(app->settings.fps_limit_idx, 0, UI_FPS_LIMIT_COUNT - 1);
+        int target_hz = ui_frame_get_target_hz();
         int mon_count = 1;
         int active_idx = 0;
         int is_auto;
         wchar_t mon_text[128];
+        wchar_t fps_text[64];
 
         ui_render_get_state(&rs);
         is_auto = (app->settings.monitor_idx < 0 &&
@@ -274,14 +278,21 @@ static void settings_right_draw(const UiRect* r, void* user)
             swprintf(mon_text, 128, L"显示器 1 (主)");
         }
 
+        if (fps_idx == UI_FPS_MONITOR) {
+            swprintf(fps_text, 64, L"跟随显示器 (%d Hz)", target_hz);
+        } else {
+            swprintf(fps_text, 64, L"%ls", ui_fps_limit_label(fps_idx));
+        }
+
         ui_draw_text_rect(&title_r, L"画面与显示配置", UI_COL_ACCENT, 18, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        swprintf(buf, 384,
+        swprintf(buf, 448,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"目标显示器: %ls (共 %d 台)\n"
                  L"渲染分辨率: %d x %d (%ls)\n"
                  L"窗口输出尺寸: %d x %d%ls\n"
+                 L"帧率上限: %ls\n"
                  L"界面动画开关: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  mon_text,
@@ -290,6 +301,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                  rs.scaled ? L"离屏缩放" : L"1:1 原生",
                  rs.display_w, rs.display_h,
                  (rs.scaled && (rs.viewport_x > 0 || rs.viewport_y > 0)) ? L" (等比黑边)" : L"",
+                 fps_text,
                  ae ? L"开启" : L"关闭");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
 
@@ -332,12 +344,16 @@ void page_settings_init(PageSettings* ps, AppState* app)
 {
     UiRect zero = ui_rect_make(0, 0, 100, 40);
     const wchar_t* res_opts[UI_RESOLUTION_COUNT];
+    const wchar_t* fps_opts[UI_FPS_LIMIT_COUNT];
     int i;
     if (!ps || !app) return;
     memset(ps, 0, sizeof(*ps));
 
     for (i = 0; i < UI_RESOLUTION_COUNT; ++i) {
         res_opts[i] = ui_resolution_label(i);
+    }
+    for (i = 0; i < UI_FPS_LIMIT_COUNT; ++i) {
+        fps_opts[i] = ui_fps_limit_label(i);
     }
 
     menu_scaffold_init(&ps->sc, L"游戏设置", L"音频、动画、显示器与画面设置");
@@ -347,6 +363,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     widget_checkbox_init(&ps->chk_mute, zero, L"全部静音", app->settings.muted);
     widget_checkbox_init(&ps->chk_anim, zero, L"开启界面动画",
                          app->settings.anim_enabled);
+    widget_dropdown_init(&ps->dd_fps_limit, zero, L"帧率上限",
+                         fps_opts, UI_FPS_LIMIT_COUNT, app->settings.fps_limit_idx);
     widget_dropdown_init(&ps->dd_screen_mode, zero, L"屏幕模式",
                          k_screen_opts, 3, app->settings.screen_mode);
     widget_dropdown_init(&ps->dd_monitor, zero, L"目标显示器",
@@ -356,14 +374,15 @@ void page_settings_init(PageSettings* ps, AppState* app)
                          res_opts, UI_RESOLUTION_COUNT, app->settings.resolution_idx);
     widget_button_init(&ps->btn_back, zero, L"返回主菜单", 0);
 
-    menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 46, 8);
-    menu_scaffold_add_slider(&ps->sc, ID_SET_SFX, &ps->sld_sfx, 46, 8);
-    menu_scaffold_add_checkbox(&ps->sc, ID_SET_MUTE, &ps->chk_mute, 32, 8);
-    menu_scaffold_add_checkbox(&ps->sc, ID_SET_ANIM, &ps->chk_anim, 32, 10);
-    menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 52, 10);
-    menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 52, 10);
-    menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 52, 16);
-    menu_scaffold_add_button(&ps->sc, ID_SET_BACK, &ps->btn_back, 44, 0);
+    menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 44, 6);
+    menu_scaffold_add_slider(&ps->sc, ID_SET_SFX, &ps->sld_sfx, 44, 6);
+    menu_scaffold_add_checkbox(&ps->sc, ID_SET_MUTE, &ps->chk_mute, 30, 6);
+    menu_scaffold_add_checkbox(&ps->sc, ID_SET_ANIM, &ps->chk_anim, 30, 8);
+    menu_scaffold_add_dropdown(&ps->sc, ID_SET_FPS_LIMIT, &ps->dd_fps_limit, 50, 8);
+    menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 50, 8);
+    menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 50, 8);
+    menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 50, 12);
+    menu_scaffold_add_button(&ps->sc, ID_SET_BACK, &ps->btn_back, 42, 0);
 
     page_settings_layout(ps, app->win_w, app->win_h);
 }
@@ -376,6 +395,9 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->chk_mute.checked = app->settings.muted ? 1 : 0;
     ps->chk_anim.checked = app->settings.anim_enabled ? 1 : 0;
     widget_anim_set_enabled(app->settings.anim_enabled);
+    ps->dd_fps_limit.selected = clamp_range(app->settings.fps_limit_idx, 0, UI_FPS_LIMIT_COUNT - 1);
+    ps->dd_fps_limit.expanded = 0;
+    ps->dd_fps_limit.hover_idx = -1;
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
     refresh_monitor_dropdown(ps, app);
     ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
@@ -426,6 +448,12 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
         case ID_SET_ANIM:
             app->settings.anim_enabled = ps->chk_anim.checked ? 1 : 0;
             widget_anim_set_enabled(app->settings.anim_enabled);
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
+            break;
+        case ID_SET_FPS_LIMIT:
+            app->settings.fps_limit_idx = ps->dd_fps_limit.selected;
+            ui_frame_set_fps_limit(app->settings.fps_limit_idx);
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
             break;

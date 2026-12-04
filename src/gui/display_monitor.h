@@ -26,6 +26,7 @@ typedef struct {
     DisplayRect work_rect;
     int         width;
     int         height;
+    int         refresh_hz;
     char        device_name[DISPLAY_DEVICE_NAME_CAP];
     wchar_t     label[DISPLAY_LABEL_CAP];
 } DisplayMonitorInfo;
@@ -51,6 +52,7 @@ void display_monitor_finalize_list(DisplayMonitorList* list);
 int  display_monitor_find_by_device(const DisplayMonitorList* list, const char* device_name);
 int  display_monitor_find_by_hmonitor(const DisplayMonitorList* list, HMONITOR hmon);
 int  display_monitor_find_by_hwnd(const DisplayMonitorList* list, HWND hwnd);
+int  display_monitor_query_hwnd_refresh_hz(HWND hwnd);
 
 int  display_monitor_resolve_index(const DisplayMonitorList* list,
                                    int pref_idx,

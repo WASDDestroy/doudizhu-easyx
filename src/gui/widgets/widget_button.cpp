@@ -106,7 +106,7 @@ void widget_button_draw(const WidgetButton* b)
         float max_gx, max_gy;
         int gx, gy;
 
-        hover_t = widget_hover_eval(&b->hover, b->enabled && b->visible, GetTickCount());
+        hover_t = widget_hover_eval(&b->hover, b->enabled && b->visible, ui_time_now_ms());
         scale_t = (b->enabled && b->pressed) ? (hover_t * 0.35f) : hover_t;
 
         max_gx = (float)b->rect.w * 0.020f;

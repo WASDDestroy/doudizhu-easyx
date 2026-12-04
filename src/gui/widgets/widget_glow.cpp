@@ -22,7 +22,7 @@ void widget_hover_reset(WidgetHoverState* h)
     h->hover_y = 0;
     h->has_hover_pos = 0;
     h->start_t = 0.0f;
-    h->change_tick = 0;
+    h->change_ms = 0.0;
 }
 
 void widget_hover_set_pos(WidgetHoverState* h, int x, int y)
@@ -33,10 +33,10 @@ void widget_hover_set_pos(WidgetHoverState* h, int x, int y)
     h->has_hover_pos = 1;
 }
 
-float widget_hover_eval(const WidgetHoverState* h, int enabled, DWORD now)
+float widget_hover_eval(const WidgetHoverState* h, int enabled, double now)
 {
     float target;
-    DWORD elapsed;
+    double elapsed;
     float u;
     float inv;
     float ease;
@@ -44,12 +44,13 @@ float widget_hover_eval(const WidgetHoverState* h, int enabled, DWORD now)
     if (!h || !enabled || !g_widget_anim_enabled) return 0.0f;
 
     target = h->hovered ? 1.0f : 0.0f;
-    if (h->change_tick == 0) return target;
+    if (h->change_ms <= 0.0) return target;
 
-    elapsed = now - h->change_tick;
-    if (elapsed >= WIDGET_HOVER_ANIM_MS) return target;
+    elapsed = now - h->change_ms;
+    if (elapsed <= 0.0) return h->start_t;
+    if (elapsed >= (double)WIDGET_HOVER_ANIM_MS) return target;
 
-    u = (float)elapsed / (float)WIDGET_HOVER_ANIM_MS;
+    u = (float)(elapsed / (double)WIDGET_HOVER_ANIM_MS);
     inv = 1.0f - u;
     ease = 1.0f - inv * inv * inv;
     return h->start_t + (target - h->start_t) * ease;
@@ -57,20 +58,20 @@ float widget_hover_eval(const WidgetHoverState* h, int enabled, DWORD now)
 
 void widget_hover_set(WidgetHoverState* h, int hovered)
 {
-    DWORD now;
+    double now;
     hovered = hovered ? 1 : 0;
     if (!h || h->hovered == hovered) return;
 
     if (!g_widget_anim_enabled) {
         h->start_t = 0.0f;
-        h->change_tick = 0;
+        h->change_ms = 0.0;
         h->hovered = hovered;
         return;
     }
 
-    now = GetTickCount();
+    now = ui_time_now_ms();
     h->start_t = widget_hover_eval(h, 1, now);
-    h->change_tick = (now != 0) ? now : 1;
+    h->change_ms = now;
     h->hovered = hovered;
 }
 

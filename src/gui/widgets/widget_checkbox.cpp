@@ -67,7 +67,7 @@ void widget_checkbox_draw(const WidgetCheckbox* c)
     }
     ui_draw_panel_box(&box_r, fill, border, 5);
 
-    glow_t = widget_hover_eval(&c->hover, c->enabled, GetTickCount());
+    glow_t = widget_hover_eval(&c->hover, c->enabled, ui_time_now_ms());
     if (c->hover.has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);

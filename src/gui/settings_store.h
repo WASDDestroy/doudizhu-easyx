@@ -8,6 +8,7 @@ typedef struct {
     int  sfx_volume;      /* 0..100 */
     int  muted;           /* 0 or 1 */
     int  anim_enabled;    /* 0 or 1 */
+    int  fps_limit_idx;   /* 0=30, 1=60 (default), 2=120, 3=144, 4=follow monitor */
     int  screen_mode;     /* UiScreenMode: 0..2 */
     int  resolution_idx;  /* 0..3 (UiResolutionPreset index) */
     int  monitor_idx;     /* -1 = auto (follow current window), 0..7 = explicit monitor */

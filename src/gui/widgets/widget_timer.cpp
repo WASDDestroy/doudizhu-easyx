@@ -112,7 +112,7 @@ void widget_timer_draw(const WidgetTimer* t)
     setlinestyle(PS_SOLID, 2);
     fillcircle(cx, cy, r);
 
-    glow_t = widget_hover_eval(&t->hover, t->active, GetTickCount());
+    glow_t = widget_hover_eval(&t->hover, t->active, ui_time_now_ms());
     if (t->hover.has_hover_pos && glow_t > 0.001f) {
         UiRect circ_r = ui_rect_make(cx - r, cy - r, r * 2, r * 2);
         WidgetGlowParams gp;

@@ -72,7 +72,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
     setlinestyle(PS_SOLID, a->is_turn ? 2 : 1);
     fillroundrect(box.x, box.y, box.x + box.w, box.y + box.h, 10, 10);
 
-    glow_t = widget_hover_eval(&a->hover, 1, GetTickCount());
+    glow_t = widget_hover_eval(&a->hover, 1, ui_time_now_ms());
     glow_alpha = (a->hover.has_hover_pos && glow_t > 0.001f)
                ? (glow_t * WIDGET_GLOW_ALPHA_DEFAULT) : 0.0f;
     glow_rad = widget_glow_calc_radius(box.w, box.h);

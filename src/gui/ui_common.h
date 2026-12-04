@@ -26,6 +26,17 @@ enum UiScreenMode {
 
 #define UI_RESOLUTION_COUNT 4
 
+/* FPS limit presets */
+enum UiFpsLimit {
+    UI_FPS_30      = 0,
+    UI_FPS_60      = 1,
+    UI_FPS_120     = 2,
+    UI_FPS_144     = 3,
+    UI_FPS_MONITOR = 4
+};
+
+#define UI_FPS_LIMIT_COUNT 5
+
 typedef struct {
     int render_w;
     int render_h;
@@ -42,6 +53,7 @@ typedef struct {
     int monitor_y;
     int monitor_w;
     int monitor_h;
+    int monitor_refresh_hz;
 } UiRenderState;
 
 /* Menu / Settings / Credits palette */
@@ -106,5 +118,17 @@ void           ui_render_begin_frame(void);
 void           ui_render_end_frame(void);
 void           ui_render_map_message(ExMessage* msg);
 void           ui_render_shutdown(void);
+
+double         ui_time_now_ms(void);
+
+int            ui_fps_limit_count(void);
+const wchar_t* ui_fps_limit_label(int idx);
+int            ui_fps_resolve_target_hz(int fps_limit_idx, int monitor_refresh_hz);
+
+void           ui_frame_set_fps_limit(int fps_limit_idx);
+int            ui_frame_get_target_hz(void);
+void           ui_frame_begin(void);
+void           ui_frame_wait_next(void);
+void           ui_frame_shutdown(void);
 
 #endif /* DDZ_GUI_UI_COMMON_H */

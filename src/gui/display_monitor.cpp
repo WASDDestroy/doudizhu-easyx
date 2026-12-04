@@ -31,6 +31,19 @@ static void fit_aspect_rect_i64(int src_w, int src_h, int dst_w, int dst_h,
     *out_h = h;
 }
 
+static int query_device_refresh_hz(const wchar_t* device_name)
+{
+    DEVMODEW dm;
+    memset(&dm, 0, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(device_name, ENUM_CURRENT_SETTINGS, &dm)) {
+        if (dm.dmDisplayFrequency >= 24 && dm.dmDisplayFrequency <= 1000) {
+            return (int)dm.dmDisplayFrequency;
+        }
+    }
+    return 60;
+}
+
 static int monitor_compare(const DisplayMonitorInfo* a, const DisplayMonitorInfo* b)
 {
     if (a->is_primary != b->is_primary) {
@@ -74,6 +87,7 @@ static BOOL CALLBACK monitor_enum_proc(HMONITOR hmon, HDC hdc, LPRECT lprc, LPAR
     item->work_rect.top       = mi.rcWork.top;
     item->work_rect.right     = mi.rcWork.right;
     item->work_rect.bottom    = mi.rcWork.bottom;
+    item->refresh_hz          = query_device_refresh_hz(mi.szDevice);
     wide_to_utf8_buf(mi.szDevice, item->device_name, DISPLAY_DEVICE_NAME_CAP);
 
     return TRUE;
@@ -98,6 +112,9 @@ void display_monitor_finalize_list(DisplayMonitorList* list)
         }
         m->width = w;
         m->height = h;
+        if (m->refresh_hz < 24 || m->refresh_hz > 1000) {
+            m->refresh_hz = 60;
+        }
         m->device_name[DISPLAY_DEVICE_NAME_CAP - 1] = '\0';
     }
 
@@ -155,6 +172,7 @@ void display_monitor_enumerate(DisplayMonitorList* out_list)
         m->work_rect.top = wa.top;
         m->work_rect.right = wa.right;
         m->work_rect.bottom = wa.bottom;
+        m->refresh_hz = query_device_refresh_hz(NULL);
         strncpy(m->device_name, "DISPLAY1", DISPLAY_DEVICE_NAME_CAP - 1);
         m->device_name[DISPLAY_DEVICE_NAME_CAP - 1] = '\0';
         out_list->count = 1;
@@ -213,6 +231,22 @@ int display_monitor_find_by_hwnd(const DisplayMonitorList* list, HWND hwnd)
         }
     }
     return -1;
+}
+
+int display_monitor_query_hwnd_refresh_hz(HWND hwnd)
+{
+    if (hwnd) {
+        HMONITOR hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (hmon) {
+            MONITORINFOEXW mi;
+            memset(&mi, 0, sizeof(mi));
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(hmon, (LPMONITORINFO)&mi)) {
+                return query_device_refresh_hz(mi.szDevice);
+            }
+        }
+    }
+    return query_device_refresh_hz(NULL);
 }
 
 int display_monitor_resolve_index(const DisplayMonitorList* list,

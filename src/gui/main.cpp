@@ -130,6 +130,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                          ctx.app.settings.monitor_idx,
                          ctx.app.settings.monitor_device,
                          &ctx.app.win_w, &ctx.app.win_h);
+    ui_frame_set_fps_limit(ctx.app.settings.fps_limit_idx);
 
     sound_apply_settings(ctx.app.settings.music_volume,
                          ctx.app.settings.sfx_volume,
@@ -144,6 +145,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     while (ctx.app.running) {
         HWND hwnd = GetHWnd();
+        ui_frame_begin();
         if (hwnd && !IsWindow(hwnd)) {
             break;
         }
@@ -183,13 +185,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         FlushBatchDraw();
         sound_update();
-        Sleep(10);
+        ui_frame_wait_next();
     }
 
     page_game_stop(&ctx.game, &ctx.app);
     page_menu_cleanup(&ctx.menu);
     settings_store_save(&ctx.app.settings);
     sound_shutdown();
+    ui_frame_shutdown();
     ui_render_shutdown();
     EndBatchDraw();
     closegraph();

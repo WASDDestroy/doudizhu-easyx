@@ -59,7 +59,7 @@ static void draw_glow_panel_box(const UiRect* r, COLORREF fill, COLORREF border,
     if (!r) return;
     ui_draw_panel_box(r, fill, border, radius);
     if (!hover) return;
-    glow_t = widget_hover_eval(hover, 1, GetTickCount());
+    glow_t = widget_hover_eval(hover, 1, ui_time_now_ms());
     if (hover->has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
@@ -95,12 +95,12 @@ static void cancel_deal_anim(PageGame* pg)
     pg->btn_sort.enabled = 1;
 }
 
-static DWORD deal_anim_total_ms(const DealAnim* a)
+static double deal_anim_total_ms(const DealAnim* a)
 {
     int total_cards;
-    if (!a || a->card_count <= 0) return 0;
+    if (!a || a->card_count <= 0) return 0.0;
     total_cards = a->card_count * DDZ_NUM_SEATS;
-    return (DWORD)(total_cards - 1) * DEAL_ANIM_STEP_MS + DEAL_ANIM_FLIGHT_MS;
+    return (double)(total_cards - 1) * (double)DEAL_ANIM_STEP_MS + (double)DEAL_ANIM_FLIGHT_MS;
 }
 
 static void start_deal_anim(PageGame* pg, const AppState* app)
@@ -108,7 +108,7 @@ static void start_deal_anim(PageGame* pg, const AppState* app)
     int n;
     int deferred;
     int i;
-    DWORD now;
+    double now;
 
     if (!pg || !app || !app->settings.anim_enabled) return;
     n = pg->hand.count;
@@ -116,12 +116,12 @@ static void start_deal_anim(PageGame* pg, const AppState* app)
     if (n > DDZ_MAX_HAND) n = DDZ_MAX_HAND;
 
     deferred = pg->deal_anim.deferred_bid_turn;
-    now = GetTickCount();
+    now = ui_time_now_ms();
 
     pg->deal_anim.active = 1;
     pg->deal_anim.card_count = n;
-    pg->deal_anim.start_tick = now;
-    pg->deal_anim.last_sfx_tick = now;
+    pg->deal_anim.start_ms = now;
+    pg->deal_anim.last_sfx_ms = now;
     pg->deal_anim.deferred_bid_turn = deferred;
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
@@ -133,18 +133,19 @@ static void start_deal_anim(PageGame* pg, const AppState* app)
     sound_play(SND_DEAL);
 }
 
-static int deal_anim_landed_count(const DealAnim* a, DWORD now, int slot)
+static int deal_anim_landed_count(const DealAnim* a, double now, int slot)
 {
-    DWORD elapsed;
+    double elapsed;
     int landed = 0;
     int r;
 
     if (!a || !a->active || a->card_count <= 0) return 0;
-    elapsed = now - a->start_tick;
+    elapsed = now - a->start_ms;
+    if (elapsed < 0.0) elapsed = 0.0;
 
     for (r = 0; r < a->card_count; ++r) {
-        DWORD k = (DWORD)(r * DDZ_NUM_SEATS + slot);
-        DWORD finish_ms = k * DEAL_ANIM_STEP_MS + DEAL_ANIM_FLIGHT_MS;
+        int k = r * DDZ_NUM_SEATS + slot;
+        double finish_ms = (double)k * (double)DEAL_ANIM_STEP_MS + (double)DEAL_ANIM_FLIGHT_MS;
         if (elapsed >= finish_ms) {
             ++landed;
         } else {
@@ -156,10 +157,10 @@ static int deal_anim_landed_count(const DealAnim* a, DWORD now, int slot)
 
 static void tick_deal_anim(PageGame* pg, const AppState* app)
 {
-    DWORD now;
-    DWORD elapsed;
-    DWORD total_ms;
-    DWORD launch_end;
+    double now;
+    double elapsed;
+    double total_ms;
+    double launch_end;
 
     if (!pg || !pg->deal_anim.active) return;
 
@@ -176,16 +177,17 @@ static void tick_deal_anim(PageGame* pg, const AppState* app)
         return;
     }
 
-    now = GetTickCount();
-    elapsed = now - pg->deal_anim.start_tick;
+    now = ui_time_now_ms();
+    elapsed = now - pg->deal_anim.start_ms;
+    if (elapsed < 0.0) elapsed = 0.0;
     total_ms = deal_anim_total_ms(&pg->deal_anim);
     launch_end = (pg->deal_anim.card_count > 0)
-               ? (DWORD)(pg->deal_anim.card_count * DDZ_NUM_SEATS - 1) * DEAL_ANIM_STEP_MS
-               : 0;
+               ? (double)(pg->deal_anim.card_count * DDZ_NUM_SEATS - 1) * (double)DEAL_ANIM_STEP_MS
+               : 0.0;
 
     if (elapsed < launch_end &&
-        (DWORD)(now - pg->deal_anim.last_sfx_tick) >= DEAL_ANIM_SFX_MS) {
-        pg->deal_anim.last_sfx_tick = now;
+        (now - pg->deal_anim.last_sfx_ms) >= (double)DEAL_ANIM_SFX_MS) {
+        pg->deal_anim.last_sfx_ms = now;
         sound_play(SND_DEAL);
     }
 
@@ -202,11 +204,11 @@ static void tick_deal_anim(PageGame* pg, const AppState* app)
     }
 }
 
-static void draw_deal_anim(const PageGame* pg, DWORD now)
+static void draw_deal_anim(const PageGame* pg, double now)
 {
     int count;
     int total_cards;
-    DWORD elapsed;
+    double elapsed;
     int deck_w = DEAL_DECK_CARD_W;
     int deck_h = DEAL_DECK_CARD_H;
     int deck_x;
@@ -219,12 +221,13 @@ static void draw_deal_anim(const PageGame* pg, DWORD now)
 
     count = pg->deal_anim.card_count;
     total_cards = count * DDZ_NUM_SEATS;
-    elapsed = now - pg->deal_anim.start_tick;
+    elapsed = now - pg->deal_anim.start_ms;
+    if (elapsed < 0.0) elapsed = 0.0;
 
     deck_x = pg->gs.win_w / 2 - deck_w / 2;
     deck_y = pg->gs.win_h / 2 - 44 - deck_h / 2;
 
-    launched = (int)(elapsed / DEAL_ANIM_STEP_MS) + 1;
+    launched = (int)(elapsed / (double)DEAL_ANIM_STEP_MS) + 1;
     if (launched > total_cards) launched = total_cards;
     remaining = total_cards - launched;
 
@@ -245,7 +248,7 @@ static void draw_deal_anim(const PageGame* pg, DWORD now)
     }
 
     for (k = 0; k < total_cards; ++k) {
-        DWORD delay = (DWORD)k * DEAL_ANIM_STEP_MS;
+        double delay = (double)k * (double)DEAL_ANIM_STEP_MS;
         int round;
         int slot;
         int rem_at_launch;
@@ -258,7 +261,7 @@ static void draw_deal_anim(const PageGame* pg, DWORD now)
         float u, inv, ease, arc;
         int cur_x, cur_y, cur_w, cur_h;
 
-        if (elapsed < delay || elapsed >= delay + DEAL_ANIM_FLIGHT_MS) {
+        if (elapsed < delay || elapsed >= delay + (double)DEAL_ANIM_FLIGHT_MS) {
             continue;
         }
 
@@ -296,7 +299,7 @@ static void draw_deal_anim(const PageGame* pg, DWORD now)
             arc_h = 28.0f;
         }
 
-        u    = (float)(elapsed - delay) / (float)DEAL_ANIM_FLIGHT_MS;
+        u    = (float)((elapsed - delay) / (double)DEAL_ANIM_FLIGHT_MS);
         inv  = 1.0f - u;
         ease = 1.0f - inv * inv * inv;
         arc  = 4.0f * u * (1.0f - u) * arc_h;
@@ -1345,20 +1348,20 @@ static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
     }
 
     if (n > 1) {
-        DWORD s = (DWORD)((n - 1) * PLAY_ANIM_STAGGER_STEP);
-        if (s > PLAY_ANIM_STAGGER_MAX) s = PLAY_ANIM_STAGGER_MAX;
+        double s = (double)((n - 1) * PLAY_ANIM_STAGGER_STEP);
+        if (s > (double)PLAY_ANIM_STAGGER_MAX) s = (double)PLAY_ANIM_STAGGER_MAX;
         a->stagger_ms = s;
     } else {
-        a->stagger_ms = 0;
+        a->stagger_ms = 0.0;
     }
-    a->duration_ms = PLAY_ANIM_DURATION_MS;
-    a->start_tick  = GetTickCount();
+    a->duration_ms = (double)PLAY_ANIM_DURATION_MS;
+    a->start_ms    = ui_time_now_ms();
     a->active      = 1;
 }
 
 static void tick_play_anims(PageGame* pg, const AppState* app)
 {
-    DWORD now;
+    double now;
     int seat;
 
     if (!pg) return;
@@ -1366,18 +1369,19 @@ static void tick_play_anims(PageGame* pg, const AppState* app)
         cancel_all_play_anims(pg);
         return;
     }
-    now = GetTickCount();
+    now = ui_time_now_ms();
 
     for (seat = 0; seat < DDZ_NUM_SEATS; ++seat) {
         PlayCardAnim* a = &pg->seat_play_anim[seat];
-        DWORD elapsed;
-        DWORD total_ms;
+        double elapsed;
+        double total_ms;
 
         if (!a->active) continue;
-        elapsed  = now - a->start_tick;
+        elapsed  = now - a->start_ms;
+        if (elapsed < 0.0) elapsed = 0.0;
         total_ms = a->duration_ms + a->stagger_ms;
         if (pg->seat_action[seat] != 1) {
-            total_ms += PLAY_ANIM_HOLD_CLEARED;
+            total_ms += (double)PLAY_ANIM_HOLD_CLEARED;
         }
         if (elapsed >= total_ms) {
             a->active = 0;
@@ -1385,10 +1389,10 @@ static void tick_play_anims(PageGame* pg, const AppState* app)
     }
 }
 
-static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone)
+static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone, double now)
 {
     int dst_sx, dst_sy, dst_cw, dst_ch, dst_step;
-    DWORD elapsed;
+    double elapsed;
     int vis;
     float arc_h;
     int i;
@@ -1397,14 +1401,15 @@ static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone)
 
     played_zone_compute_layout(dst_zone, anim->count,
                                &dst_sx, &dst_sy, &dst_cw, &dst_ch, &dst_step);
-    elapsed = GetTickCount() - anim->start_tick;
+    elapsed = now - anim->start_ms;
+    if (elapsed < 0.0) elapsed = 0.0;
     vis     = anim->is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL;
     arc_h   = anim->from_self ? 24.0f : 18.0f;
 
     for (i = 0; i < anim->count; ++i) {
-        DWORD delay = (anim->count > 1)
-                    ? (anim->stagger_ms * (DWORD)i) / (DWORD)(anim->count - 1)
-                    : 0;
+        double delay = (anim->count > 1)
+                     ? (anim->stagger_ms * (double)i) / (double)(anim->count - 1)
+                     : 0.0;
         float u, inv, ease, arc;
         int dst_x, dst_y;
         int cur_x, cur_y, cur_w, cur_h;
@@ -1415,7 +1420,7 @@ static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone)
         } else if (elapsed >= delay + anim->duration_ms) {
             u = 1.0f;
         } else {
-            u = (float)(elapsed - delay) / (float)anim->duration_ms;
+            u = (float)((elapsed - delay) / anim->duration_ms);
         }
 
         inv  = 1.0f - u;
@@ -1507,7 +1512,7 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     int base = 0;
     int mult = 1;
     int dealing;
-    DWORD now;
+    double now;
     int landed_self;
     int landed_right;
     int landed_left;
@@ -1515,7 +1520,7 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     if (!pg || !app) return;
     cli = app->client;
     dealing = pg->deal_anim.active;
-    now = dealing ? GetTickCount() : 0;
+    now = ui_time_now_ms();
     landed_self = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 0) : pg->hand.count;
     landed_right = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 1) : 0;
     landed_left = dealing ? deal_anim_landed_count(&pg->deal_anim, now, 2) : 0;
@@ -1670,9 +1675,9 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     }
 
     /* Flying play-card animations */
-    draw_play_anim(&pg->seat_play_anim[left_seat], &pg->gs.left_played_rect);
-    draw_play_anim(&pg->seat_play_anim[right_seat], &pg->gs.right_played_rect);
-    draw_play_anim(&pg->seat_play_anim[my_seat], &pg->gs.self_played_rect);
+    draw_play_anim(&pg->seat_play_anim[left_seat], &pg->gs.left_played_rect, now);
+    draw_play_anim(&pg->seat_play_anim[right_seat], &pg->gs.right_played_rect, now);
+    draw_play_anim(&pg->seat_play_anim[my_seat], &pg->gs.self_played_rect, now);
 
     /* Flying deal-card animation */
     if (dealing) {

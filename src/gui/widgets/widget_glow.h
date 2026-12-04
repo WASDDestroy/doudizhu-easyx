@@ -17,8 +17,8 @@ typedef struct {
     int   hover_x;
     int   hover_y;
     int   has_hover_pos;
-    float start_t;
-    DWORD change_tick;
+    float  start_t;
+    double change_ms;
 } WidgetHoverState;
 
 typedef struct {
@@ -36,7 +36,7 @@ int      widget_anim_get_enabled(void);
 void     widget_hover_reset(WidgetHoverState* h);
 void     widget_hover_set_pos(WidgetHoverState* h, int x, int y);
 void     widget_hover_set(WidgetHoverState* h, int hovered);
-float    widget_hover_eval(const WidgetHoverState* h, int enabled, DWORD now);
+float    widget_hover_eval(const WidgetHoverState* h, int enabled, double now);
 
 COLORREF widget_color_lerp(COLORREF a, COLORREF b, float t);
 void     widget_glow_params_init(WidgetGlowParams* p, float glow_alpha);

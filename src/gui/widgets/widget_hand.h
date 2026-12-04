@@ -14,7 +14,7 @@ typedef struct {
     int    is_bomb_selected;
     int    is_rocket_selected;
     float  lift[DDZ_MAX_HAND]; /* 当前上移像素(动画状态), 0 = 平放在手牌区 */
-    DWORD  anim_tick;          /* 上一帧动画时间戳(毫秒) */
+    double anim_ms;            /* 上一帧动画时间戳(毫秒) */
     int    anim_enabled;       /* 1: 启用牌堆/悬停动画并禁用选中压暗, 0: 立即到位并保留压暗 */
     int    hover_idx;                     /* 当前悬停牌下标, -1 表示无 */
     int    has_mouse_pos;                 /* 是否已记录过鼠标位置 */

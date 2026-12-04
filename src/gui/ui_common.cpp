@@ -1,5 +1,6 @@
 #include "ui_common.h"
 
+#include <mmsystem.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -16,10 +17,49 @@ static const UiResolutionPreset k_res_presets[UI_RESOLUTION_COUNT] = {
     { 1024, 640,  L"1024 x 640" }
 };
 
+static const wchar_t* k_fps_labels[UI_FPS_LIMIT_COUNT] = {
+    L"30 FPS",
+    L"60 FPS",
+    L"120 FPS",
+    L"144 FPS",
+    L"跟随显示器"
+};
+
 static IMAGE g_render_target;
 static UiRenderState g_render = {
-    1280, 720, 1280, 720, 0, 0, 1280, 720, 0, 0, 1, 0, 0, 1280, 720
+    1280, 720, 1280, 720, 0, 0, 1280, 720, 0, 0, 1, 0, 0, 1280, 720, 60
 };
+
+static int           g_qpc_inited = 0;
+static LARGE_INTEGER g_qpc_freq;
+static LARGE_INTEGER g_qpc_start;
+static double        g_qpc_inv_freq_ms = 0.0;
+
+static int           g_fps_limit_idx = UI_FPS_60;
+static int           g_cached_mon_hz = 60;
+static double        g_mon_hz_last_check_ms = 0.0;
+static int           g_high_res_timer = 0;
+static double        g_frame_start_ms = 0.0;
+
+static void frame_set_high_res_timer(int enable)
+{
+    int want = enable ? 1 : 0;
+    if (want == g_high_res_timer) return;
+    if (want) {
+        if (timeBeginPeriod(1) == TIMERR_NOERROR) {
+            g_high_res_timer = 1;
+        }
+    } else {
+        timeEndPeriod(1);
+        g_high_res_timer = 0;
+    }
+}
+
+static void frame_sync_timer_mode(void)
+{
+    int target_hz = ui_fps_resolve_target_hz(g_fps_limit_idx, g_cached_mon_hz);
+    frame_set_high_res_timer((target_hz > 30) ? 1 : 0);
+}
 
 UiRect ui_rect_make(int x, int y, int w, int h)
 {
@@ -245,6 +285,10 @@ void ui_apply_screen_mode(int mode, int render_w, int render_h,
     g_render.monitor_y = target_mon->monitor_rect.top;
     g_render.monitor_w = target_mon->width;
     g_render.monitor_h = target_mon->height;
+    g_render.monitor_refresh_hz = target_mon->refresh_hz;
+    g_cached_mon_hz = target_mon->refresh_hz;
+    g_mon_hz_last_check_ms = ui_time_now_ms();
+    frame_sync_timer_mode();
 
     if (actual_disp_w == render_w && actual_disp_h == render_h) {
         g_render.scaled = 0;
@@ -349,4 +393,129 @@ void ui_render_shutdown(void)
     SetWorkingImage(NULL);
     g_render.scaled = 0;
     Resize(&g_render_target, 0, 0);
+}
+
+double ui_time_now_ms(void)
+{
+    LARGE_INTEGER now;
+    if (!g_qpc_inited) {
+        if (QueryPerformanceFrequency(&g_qpc_freq) && g_qpc_freq.QuadPart > 0) {
+            QueryPerformanceCounter(&g_qpc_start);
+            g_qpc_inv_freq_ms = 1000.0 / (double)g_qpc_freq.QuadPart;
+        } else {
+            g_qpc_freq.QuadPart = 0;
+            g_qpc_start.QuadPart = 0;
+            g_qpc_inv_freq_ms = 0.0;
+        }
+        g_qpc_inited = 1;
+    }
+    if (g_qpc_freq.QuadPart > 0 && QueryPerformanceCounter(&now)) {
+        return 1.0 + (double)(now.QuadPart - g_qpc_start.QuadPart) * g_qpc_inv_freq_ms;
+    }
+    return 1.0 + (double)GetTickCount();
+}
+
+int ui_fps_limit_count(void)
+{
+    return UI_FPS_LIMIT_COUNT;
+}
+
+const wchar_t* ui_fps_limit_label(int idx)
+{
+    if (idx < 0 || idx >= UI_FPS_LIMIT_COUNT) idx = UI_FPS_60;
+    return k_fps_labels[idx];
+}
+
+int ui_fps_resolve_target_hz(int fps_limit_idx, int monitor_refresh_hz)
+{
+    switch (fps_limit_idx) {
+    case UI_FPS_30:      return 30;
+    case UI_FPS_60:      return 60;
+    case UI_FPS_120:     return 120;
+    case UI_FPS_144:     return 144;
+    case UI_FPS_MONITOR:
+        return (monitor_refresh_hz >= 24 && monitor_refresh_hz <= 1000)
+               ? monitor_refresh_hz : 60;
+    default:             return 60;
+    }
+}
+
+void ui_frame_set_fps_limit(int fps_limit_idx)
+{
+    if (fps_limit_idx < 0 || fps_limit_idx >= UI_FPS_LIMIT_COUNT) {
+        fps_limit_idx = UI_FPS_60;
+    }
+    g_fps_limit_idx = fps_limit_idx;
+    if (g_fps_limit_idx == UI_FPS_MONITOR) {
+        int hz = display_monitor_query_hwnd_refresh_hz(GetHWnd());
+        g_cached_mon_hz = hz;
+        g_render.monitor_refresh_hz = hz;
+        g_mon_hz_last_check_ms = ui_time_now_ms();
+    }
+    frame_sync_timer_mode();
+}
+
+int ui_frame_get_target_hz(void)
+{
+    return ui_fps_resolve_target_hz(g_fps_limit_idx, g_cached_mon_hz);
+}
+
+void ui_frame_begin(void)
+{
+    g_frame_start_ms = ui_time_now_ms();
+}
+
+void ui_frame_wait_next(void)
+{
+    HWND hwnd = GetHWnd();
+    int target_hz;
+    double deadline;
+    double now;
+
+    if (hwnd && IsIconic(hwnd)) {
+        Sleep(30);
+        return;
+    }
+
+    if (g_fps_limit_idx == UI_FPS_MONITOR) {
+        now = ui_time_now_ms();
+        if (g_mon_hz_last_check_ms <= 0.0 || (now - g_mon_hz_last_check_ms) >= 500.0) {
+            int hz = display_monitor_query_hwnd_refresh_hz(hwnd);
+            g_mon_hz_last_check_ms = now;
+            if (hz != g_cached_mon_hz) {
+                g_cached_mon_hz = hz;
+                g_render.monitor_refresh_hz = hz;
+                frame_sync_timer_mode();
+            }
+        }
+    }
+
+    target_hz = ui_fps_resolve_target_hz(g_fps_limit_idx, g_cached_mon_hz);
+    deadline = g_frame_start_ms + 1000.0 / (double)target_hz;
+
+    while ((now = ui_time_now_ms()) < deadline) {
+        double rem = deadline - now;
+        if (g_high_res_timer) {
+            if (rem > 2.0) {
+                DWORD ms = (DWORD)(rem - 1.5);
+                if (ms < 1) ms = 1;
+                Sleep(ms);
+            } else {
+                Sleep(0);
+            }
+        } else {
+            if (rem > 16.0) {
+                Sleep(10);
+            } else if (rem > 1.0) {
+                Sleep(1);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+void ui_frame_shutdown(void)
+{
+    frame_set_high_res_timer(0);
 }

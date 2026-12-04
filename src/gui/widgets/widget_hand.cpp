@@ -248,7 +248,7 @@ void widget_hand_set_anim_enabled(WidgetHand* h, int enabled)
         hand_reset_hover(h);
         hand_snap_lifts(h);
     }
-    h->anim_tick = GetTickCount();
+    h->anim_ms = ui_time_now_ms();
 }
 
 void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
@@ -267,7 +267,7 @@ void widget_hand_set_cards(WidgetHand* h, const int* cards, int count)
     for (; i < DDZ_MAX_HAND; ++i) {
         h->lift[i] = 0.0f;
     }
-    h->anim_tick = GetTickCount();
+    h->anim_ms = ui_time_now_ms();
     hand_reset_drag(h);
     hand_reset_hover(h);
     hand_sort_internal(h);
@@ -286,7 +286,7 @@ void widget_hand_toggle_sort(WidgetHand* h)
     hand_sort_internal(h);
     /* 理牌后牌序变了, 旧的抬牌动画不能跟着下标走, 直接落回原位 */
     for (i = 0; i < DDZ_MAX_HAND; ++i) h->lift[i] = 0.0f;
-    h->anim_tick = GetTickCount();
+    h->anim_ms = ui_time_now_ms();
 }
 
 void widget_hand_clear_selection(WidgetHand* h)
@@ -447,8 +447,8 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
 
 void widget_hand_tick(WidgetHand* h)
 {
-    DWORD now;
-    DWORD elapsed;
+    double now;
+    double elapsed;
     int select_lift_px;
     int hover_lift_px;
     int i;
@@ -459,19 +459,19 @@ void widget_hand_tick(WidgetHand* h)
     if (!h->anim_enabled) {
         hand_reset_hover(h);
         hand_snap_lifts(h);
-        h->anim_tick = GetTickCount();
+        h->anim_ms = ui_time_now_ms();
         return;
     }
 
-    now = GetTickCount();
-    if (h->anim_tick == 0) {
-        h->anim_tick = now;
+    now = ui_time_now_ms();
+    if (h->anim_ms <= 0.0) {
+        h->anim_ms = now;
         return;
     }
-    elapsed = now - h->anim_tick;
-    h->anim_tick = now;
-    if (elapsed == 0) return;
-    if (elapsed > 120) elapsed = 120; /* 窗口卡顿后不要"跳帧" */
+    elapsed = now - h->anim_ms;
+    h->anim_ms = now;
+    if (elapsed <= 0.0) return;
+    if (elapsed > 120.0) elapsed = 120.0; /* 窗口卡顿后不要"跳帧" */
 
     if (h->count <= 0) {
         hand_reset_hover(h);
@@ -507,7 +507,7 @@ void widget_hand_tick(WidgetHand* h)
     }
 
     /* 与帧率无关的指数趋近: 选中抬起与未选中悬停浮起 */
-    k_lift = (float)elapsed / (float)(elapsed + HAND_LIFT_TAU);
+    k_lift = (float)(elapsed / (elapsed + (double)HAND_LIFT_TAU));
     for (i = 0; i < h->count; ++i) {
         float target_lift = h->selected[i]
                           ? (float)select_lift_px
@@ -558,7 +558,7 @@ void widget_hand_draw_prefix(const WidgetHand* h, int visible_count)
     }
 
     {
-        DWORD now = GetTickCount();
+        double now = ui_time_now_ms();
         for (i = 0; i < visible_count; ++i) {
             int vis = CARD_VIS_NORMAL;
             float glow = (h->anim_enabled && visible_count == h->count && h->hover[i].has_hover_pos)
