@@ -13,11 +13,15 @@ extern "C" {
 #endif
 
 typedef struct {
-    int      port;         /* 监听端口，<=0 用默认 9527 */
-    int      bot_seats;    /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
-    int      first_bidder; /* 首个叫分座位 0..2；-1 = 每局随机 */
-    unsigned seed;         /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
-    int      verbose;      /* 1 = 打印每条收发 */
+    int      port;            /* 监听端口，<=0 用默认 9527 */
+    int      bot_seats;       /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
+    int      first_bidder;    /* 首个叫分座位 0..2；-1 = 每局随机 */
+    unsigned seed;            /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
+    int      verbose;         /* 1 = 打印每条收发 */
+    int      bid_timeout_ms;  /* 叫分超时毫秒；0 = 默认 20000，<0 = 禁用 */
+    int      play_timeout_ms; /* 出牌超时毫秒；0 = 默认 30000，<0 = 禁用 */
+    int      res_policy;      /* 资源策略 DDZ_RES_POLICY_xxx，默认 0 (NONE) */
+    char     res_dir[DDZ_RES_PATH_MAX]; /* 服务端主题资源目录（空串 = 不提供主题资源） */
 } DdzServerConfig;
 
 typedef struct DdzServer DdzServer;
@@ -32,6 +36,9 @@ int         ddz_server_start_async(DdzServer* s);
 
 void        ddz_server_stop(DdzServer* s);
 void        ddz_server_free(DdzServer* s);
+
+/* 在等待阶段将所有空余座位（未入座的人类位）补位为机器人并尝试开局 */
+int         ddz_server_fill_bots(DdzServer* s);
 
 const char* ddz_server_last_error(void);
 

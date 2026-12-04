@@ -29,6 +29,7 @@
 | `include/ddz_client.h` | **GUI 队友** | 连接、发命令、取事件、查本地镜像 |
 | `include/ddz_server.h` | 服务端自身 | 启动/停止服务、配置 bot 席位 |
 | `include/ddz_bot.h` | 服务端 + bot | 一个函数：给状态，返回出什么牌 |
+| `include/messages.h` | 服务端 + 客户端 | 编译期默认短消息表与可实例化房间目录 `DdzMessageCatalog`（纯 C99） |
 
 `ddz_protocol.h` 与 `ddz_rules.h` 是**服务端和客户端共用的同一份源码**——不要复制粘贴成两份，这是最重要的一条组织纪律。
 
@@ -49,7 +50,7 @@ extern "C" {
 /* 牌型 */
 typedef struct {
     int type;       /* DDZ_COMBO_xxx，见 ddz_protocol.h */
-    int main;       /* 比较键：主牌点数（顺子为最小点数），王炸为 0 */
+    int main;       /* 比较键：主牌点数（顺子/连对/飞机取最小点数），王炸为 0 */
     int len;        /* 张数 */
 } DdzCombo;
 
@@ -106,6 +107,7 @@ typedef struct {
     int  last_type;   /* 仅 EV_TURN */
     int  last_main;   /* 仅 EV_TURN */
     int  last_len;    /* 仅 EV_TURN */
+    int  scope;       /* 仅 EV_MSG：DDZ_MSG_SCOPE_GLOBAL / DDZ_MSG_SCOPE_FARMERS */
     int  cards[DDZ_MAX_HAND]; /* 我的全量手牌 / 底牌 / 出的牌 / 三家张数 */
     int  ncards;
     char text[DDZ_TEXT_LEN];  /* 昵称或调试文本 */
@@ -134,6 +136,13 @@ typedef struct {
 | `DDZ_EV_ERROR` | 我的操作被拒 | — | 错误码 | — | 用错误码查中文提示 |
 | `DDZ_EV_DISCONNECTED` | 断线 | — | — | — | 提示重连/退出 |
 | `DDZ_EV_INFO` | 调试信息 | — | — | — | **忽略即可**，不要依赖 |
+| `DDZ_EV_REMATCH_REQ` | 本局结束后其他玩家发起再来一局申请 | 发起座位 | — | — | `text` = 昵称，显示对应用户“发起再来一局申请”提示 |
+| `DDZ_EV_AVATAR` | 某座位头像已同步或更新 | 该座位 | `1`=自定义位图，`0`=默认头像 | — | 调用 `ddz_client_seat_avatar_*` 更新渲染缓存 |
+| `DDZ_EV_MSG` | 收到有权限接收的预设短消息广播 | 发送座位 | 短消息 ID | — | `scope` = 可见范围，`text` = 本地映射短消息文本 |
+| `DDZ_EV_RES_PROGRESS` | 入座前资源下载阶段进度/阶段更新 | — | 当前 `DdzResStage` | — | 调用 `ddz_client_res_progress()` 渲染下载进度 |
+| `DDZ_EV_RES_WARNING` | 非阻断性资源下载/校验告警 | — | 当前告警总数 | — | `text` = 截断告警，完整文本查 `ddz_client_res_warning_text()` |
+| `DDZ_EV_RES_READY` | 入座前资源阶段就绪 | — | 策略 `DdzResPolicy` | — | `scope` = `DdzResAckStatus`；按 `ddz_client_res_path()` 加载主题资源 |
+| `DDZ_EV_PROFILE` | 某座位玩家档案（`user_id` / `nick`）同步或更新 | 该座位 | — | — | `text` = `user_id`（可查 `ddz_client_seat_user_id()`） |
 
 > `DDZ_EV_ERROR` 是**异步**的：`ddz_client_play()` 返回 0 只代表"发出去成功"，服务端可能随后拒绝。所以每个操作后都必须在下一帧检查是否收到 `EV_ERROR`。
 
@@ -151,6 +160,16 @@ void       ddz_client_free(DdzClient* c);
    host 传 "127.0.0.1" 或局域网 IP。 */
 int ddz_client_connect(DdzClient* c, const char* host, int port, const char* nick);
 
+/* 非阻塞异步连接并发送 JOIN（默认超时 DDZ_CONNECT_TIMEOUT_MS = 5000 ms，timeout_ms <= 0 使用默认值）。
+   DNS/TCP 握手与 JOIN 发送均在内部后台线程完成，不阻塞主线程 UI；
+   可通过 ddz_client_close() 立即取消正在进行的连接。
+   成功入座时通过 DDZ_EV_CONNECTED 通知；连接失败或超时通过 DDZ_EV_DISCONNECTED 通知，
+   具体原因可通过 ddz_client_last_error() 获取。 */
+#define DDZ_CONNECT_TIMEOUT_MS 5000
+int ddz_client_connect_async(DdzClient* c, const char* host, int port,
+                             const char* nick, int timeout_ms);
+int ddz_client_connecting(DdzClient* c);
+
 /* 主动断开（会关 socket 并停内部收包线程）。 */
 void ddz_client_close(DdzClient* c);
 
@@ -160,6 +179,7 @@ int ddz_client_bid(DdzClient* c, int score);              /* 0..3 */
 int ddz_client_play(DdzClient* c, const int* cards, int n);
 int ddz_client_pass(DdzClient* c);
 int ddz_client_ping(DdzClient* c);
+int ddz_client_send_msg(DdzClient* c, int msg_id, int scope);
 
 /* 取事件。非阻塞：没事件就返回 0。
    返回本次取到的事件数（>=0）；<0 表示连接已失效。
@@ -178,9 +198,97 @@ int ddz_client_mult(DdzClient* c);
 int ddz_client_count(DdzClient* c, int seat);  /* 某座位剩几张 */
 int ddz_client_hand(DdzClient* c, int* out, int cap); /* 返回我的手牌张数 */
 int ddz_client_connected(DdzClient* c);        /* 1/0 */
+
+/* ---- 头像配置与查询（经统一动态资源通道自动收发） ---- */
+int ddz_client_set_avatar_b64(DdzClient* c, const char* b64); /* NULL/空串表示清空回落默认头像 */
+int ddz_client_set_avatar_bmp(DdzClient* c, const unsigned char* bmp, int bmp_len);
+int ddz_client_seat_has_avatar(DdzClient* c, int seat);       /* 1=有自定义位图，0=默认文本头像 */
+int ddz_client_seat_avatar_b64(DdzClient* c, int seat, char* out, int cap);
+int ddz_client_seat_avatar_bmp(DdzClient* c, int seat, unsigned char* out, int cap);
+
+/* ---- 资源下载进度、缓存路径、玩家档案与房间短消息目录（v2） ---- */
+typedef enum {
+    DDZ_RES_STAGE_IDLE        = 0,
+    DDZ_RES_STAGE_CONNECTING  = 1,
+    DDZ_RES_STAGE_MANIFEST    = 2,
+    DDZ_RES_STAGE_DOWNLOADING = 3,
+    DDZ_RES_STAGE_VERIFYING   = 4,
+    DDZ_RES_STAGE_DONE        = 5,
+    DDZ_RES_STAGE_FAILED      = 6
+} DdzResStage;
+
+typedef struct {
+    int      stage;
+    int      policy;
+    int      total_items;
+    int      done_items;
+    int      failed_items;
+    uint64_t total_bytes;
+    uint64_t done_bytes;
+    uint64_t cur_item_bytes;
+    uint64_t cur_item_done;
+    int      retry_count;
+    uint64_t speed_bps;
+    char     cur_key[DDZ_RES_KEY_LEN];
+    char     warning_text[128];
+} DdzResProgress;
+
+int ddz_client_res_progress(DdzClient* c, DdzResProgress* out);
+int ddz_client_res_policy(DdzClient* c);
+int ddz_client_res_warning_count(DdzClient* c);
+int ddz_client_res_warning_text(DdzClient* c, int idx, char* out, int cap);
+int ddz_client_res_path(DdzClient* c, const char* key, char* out, int cap);
+int ddz_client_res_count(DdzClient* c);
+int ddz_client_res_key_at(DdzClient* c, int idx,
+                          char* key_out, int key_cap,
+                          char* path_out, int path_cap);
+int ddz_client_set_cache_dir(DdzClient* c, const char* dir);
+int ddz_client_set_user_id(DdzClient* c, const char* uid);
+int ddz_client_seat_user_id(DdzClient* c, int seat, char* out, int cap);
+int ddz_client_msg_count(DdzClient* c);
+int ddz_client_msg_at(DdzClient* c, int idx, int* id_out, char* text_out, int text_cap);
+int ddz_client_msg_text(DdzClient* c, int msg_id, char* out, int cap);
+
+/* ---- 全局内容寻址资源缓存工具 ---- */
+int ddz_res_default_cache_dir(char* out, int cap);
+int ddz_res_cache_stats(const char* dir, uint64_t* out_bytes, int* out_files);
+int ddz_res_cache_clear(const char* dir);
 ```
 
-### 4.4 线程模型（队友不需要管，但要知道）
+### 4.4 局域网房间扫描（`DdzLanScanner`）
+
+```c
+#define DDZ_LAN_SCAN_MAX_ROOMS   16
+#define DDZ_LAN_SCAN_TIMEOUT_MS  10000
+
+typedef struct {
+    char ip[64];
+    int  port;
+    int  protocol_version;
+    int  phase;
+    int  occupied;
+    int  max_seats;
+    int  bots;
+    char host_nick[DDZ_NICK_LEN];
+    int  is_local;
+    int  res_policy;
+} DdzLanRoom;
+
+typedef struct DdzLanScanner DdzLanScanner;
+
+DdzLanScanner* ddz_lan_scanner_new(void);
+void           ddz_lan_scanner_free(DdzLanScanner* sc);
+int            ddz_lan_scanner_start(DdzLanScanner* sc, int port, int timeout_ms);
+void           ddz_lan_scanner_stop(DdzLanScanner* sc);
+int            ddz_lan_scanner_running(DdzLanScanner* sc);
+int            ddz_lan_scanner_elapsed_ms(DdzLanScanner* sc);
+int            ddz_lan_scanner_results(DdzLanScanner* sc, DdzLanRoom* out, int cap);
+```
+
+- 只扫描指定端口（GUI 传入 `DDZ_DEFAULT_PORT` = 9527），默认超时 `10000` ms。
+- 后台线程通过 UDP 广播 + 同网段非阻塞 TCP `PROBE` 探测，主线程每帧通过 `ddz_lan_scanner_running` / `ddz_lan_scanner_results` 拉取状态与结果，不跨线程回调。
+
+### 4.5 线程模型（队友不需要管，但要知道）
 
 ```
 主线程                       库内部收包线程（1 个）
@@ -195,7 +303,7 @@ int ddz_client_connected(DdzClient* c);        /* 1/0 */
 - 库里**绝不会**在收包线程里回调你的代码 —— 这是铁律 2 的实现。
 - 因此：`EasyX` 的所有调用（`line`/`outtextxy`/`FlushBatchDraw`）只发生在主线程。
 
-### 4.5 最小可运行骨架（可以直接抄给队友）
+### 4.6 最小可运行骨架（可以直接抄给队友）
 
 ```c
 #include <graphics.h>
@@ -258,11 +366,15 @@ int main(void)
 
 ```c
 typedef struct {
-    int      port;         /* 监听端口，0 → 默认 9527 */
-    int      bot_seats;    /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
-    int      first_bidder; /* 首个叫分座位；-1 = 随机 */
-    unsigned seed;         /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
-    int      verbose;      /* 1 = 打印每条收发（调试用） */
+    int      port;            /* 监听端口，0 → 默认 9527 */
+    int      bot_seats;       /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
+    int      first_bidder;    /* 首个叫分座位；-1 = 随机 */
+    unsigned seed;            /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
+    int      verbose;         /* 1 = 打印每条收发（调试用） */
+    int      bid_timeout_ms;  /* 叫分超时毫秒；0 = 默认 20000，<0 = 禁用 */
+    int      play_timeout_ms; /* 出牌超时毫秒；0 = 默认 30000，<0 = 禁用 */
+    int      res_policy;      /* 资源策略 DDZ_RES_POLICY_xxx，0 = NONE */
+    char     res_dir[DDZ_RES_PATH_MAX]; /* 服务端主题资源目录（空串表示无主题资源） */
 } DdzServerConfig;
 
 DdzServer* ddz_server_new(const DdzServerConfig* cfg);
@@ -323,11 +435,17 @@ bot 的策略实现约 80 行：能压就压最小的，首出就出最小的单
 | 1005 | 当前不能这么做 |
 | 1010 | 房间已满 |
 | 1012 | 你已经加入过了 |
+| 1013 | 房间要求先下载必需资源（连接已断开） |
+| 1014 | 请求的资源不存在 |
+| 1015 | 资源参数或校验不合法 |
+| 1016 | 资源体积超出上限 |
 | 2001 | 牌型不合法 |
 | 2002 | 你没有这些牌 |
 | 2003 | 压不过上家 |
 | 2004 | 你是首出，必须出牌 |
 | 2005 | 叫分必须高于当前最高分 |
+| 2006 | 预设短消息不存在 |
+| 2007 | 当前身份不能发送仅农民可见消息 |
 | 9001 | 服务器内部错误 |
 
 ---
@@ -372,10 +490,13 @@ g++.exe -std=c++17 -O2 -Iinclude -Isrc -Isrc\net -Isrc\server -mconsole ^
 gcc.exe -std=c99 -Iinclude -Isrc -Isrc\net -c demo\console_client\main.c -o build\console_main.o
 g++.exe ... -o build\ddz_console.exe build\console_main.o src\client\client.cpp ...
 
-:: GUI 客户端：窗口子系统 + EasyX
-g++.exe -std=c++17 -O2 -Iinclude -mwindows -o build\ddz_client.exe ^
-        demo\gui_client\main.cpp src\client\client.cpp src\net\tcp.cpp ^
-        src\rules\combo.cpp src\rules\deck.cpp -leasyx -lgdi32 -lole32 -lws2_32
+:: GUI 客户端：窗口子系统 + EasyX(UNICODE) + winmm（内嵌 WAV 音效与循环 BGM）
+::   resource.rc 先由 windres 编成 build\gui_res.o，再随目标文件一起链接
+g++.exe -std=c++17 -O2 -DUNICODE -D_UNICODE -Iinclude -Isrc -Isrc\net -Isrc\server ^
+        -Isrc\gui -Isrc\gui\widgets -mwindows -o build\ddz_client.exe ^
+        src\gui\main.cpp src\gui\sound.cpp build\gui_res.o src\client\client.cpp ^
+        src\net\tcp.cpp src\rules\combo.cpp src\rules\deck.cpp ^
+        -leasyxw -lgdi32 -lole32 -lwinmm -lws2_32
 ```
 
 源文件清单是 `build.bat` 里的**显式列表**（不是 glob）：漏了文件会立刻链接报错，比"悄悄没参与编译"好排查。
@@ -384,7 +505,7 @@ g++.exe -std=c++17 -O2 -Iinclude -mwindows -o build\ddz_client.exe ^
 
 | 测试 | 覆盖 |
 |---|---|
-| `build\test_combo.exe`（41 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
+| `build\test_combo.exe`（112 条） | 牌型识别、比较、校验、提示，即 `docs/03-规则说明.md` §9 全部用例 |
 | `build\test_game.exe`（840 条） | 状态机：错误码顺序、**失败动作无副作用**、连续两家 PASS 后重新首出、流局重发、200 局全自动对局 |
 | `tests/c_compat.c` | 用 `gcc -std=c99` 编译五个对外头文件，证明其中没有 C++/STL 成分 |
 

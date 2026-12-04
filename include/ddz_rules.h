@@ -17,7 +17,7 @@ extern "C" {
 /* 一手牌的形状。比较时看 type / main / len 三个字段。 */
 typedef struct {
     int type;   /* DDZ_COMBO_xxx */
-    int main;   /* 比较键：主牌点数（顺子取最小点数），王炸为 0 */
+    int main;   /* 比较键：主牌点数（顺子/连对/飞机取最小点数），王炸为 0 */
     int len;    /* 张数 */
 } DdzCombo;
 
@@ -42,6 +42,7 @@ int ddz_validate_play(const int* hand, int hand_n,
 
 /* 提示：从 hand 中找一手能压过 last 的牌，写入 out（容量 cap）。
    优先同牌型最小压制，其次炸弹，最后王炸。
+   支持单张/对子/三张/三带一/三带二/顺子/连对/飞机（纯、带单、带对）/四带二。
    返回张数；0 表示没有能压的牌（应该 PASS）。last 为 NULL 表示"我首出"，
    此时返回手里最小的一张。 */
 int ddz_hint(const int* hand, int hand_n, const DdzCombo* last,

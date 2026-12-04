@@ -21,6 +21,14 @@ extern "C" {
 
 typedef struct NetListener NetListener;
 typedef struct NetConn NetConn;
+typedef struct NetUdp NetUdp;
+
+typedef struct {
+    uint32_t ip;
+    uint32_t mask;
+    uint32_t bcast;
+    int      is_loopback;
+} NetLocalIface;
 
 int         net_init(void);
 void        net_shutdown(void);
@@ -33,16 +41,33 @@ intptr_t     net_listener_handle(NetListener*);
 NetConn*     net_accept(NetListener*);        /* 非阻塞，无连接返回 NULL */
 
 NetConn*     net_connect(const char* host, int port);
+NetConn*     net_connect_begin(const char* ipv4, int port);
+NetConn*     net_connect_begin_host(const char* host, int port,
+                                    char* err_buf, int err_cap);
+int          net_connect_check(NetConn* c);
+int          net_connect_check_err(NetConn* c, int* wsa_err_out);
 intptr_t     net_handle(NetConn*);
 
 int          net_recv_line(NetConn* c, char* buf, int cap);
 int          net_send_line(NetConn* c, const char* s);      /* 追加 '\n' */
 int          net_send_pending(NetConn* c);                  /* 0=发完 >0=剩 <0=错 */
+int          net_out_pending_bytes(NetConn* c);             /* 待发送字节数（0=空/失效） */
 int          net_has_pending(NetConn* c);
+int          net_has_input(NetConn* c);
 void         net_close(NetConn* c);
+
+/* 非阻塞 UDP 封装（只搬运数据报） */
+NetUdp*      net_udp_open(int port, int enable_broadcast);
+void         net_udp_close(NetUdp* u);
+intptr_t     net_udp_handle(NetUdp* u);
+int          net_udp_send(NetUdp* u, const char* ipv4, int port,
+                          const char* data, int len);
+int          net_udp_recv(NetUdp* u, char* buf, int cap,
+                          char* ip_out, int ip_cap, int* port_out);
 
 /* 取本机第一个非回环 IPv4，用于启动时打印"队友该连哪个地址" */
 int          net_local_ip(char* buf, int cap);
+int          net_local_ifaces(NetLocalIface* out, int cap);
 
 #ifdef __cplusplus
 }

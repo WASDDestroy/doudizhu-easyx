@@ -4,6 +4,7 @@
 EasyX 客户端、局域网里的其他玩家、本机 AI bot 都是它的客户端。
 
 - 服务端零 EasyX 依赖，可无界面运行、可自动化测试
+- `src/gui/` 提供完整的 EasyX 图形客户端（主菜单 + 牌桌 + 出牌交互 + 音乐/音效）
 - 协议是纯文本行协议，可以用 `telnet` 手敲验证
 - 对外接口是 C 风格的（`extern "C"`、无 STL），只有面向过程基础的开发成员也能直接调用
 
@@ -11,17 +12,20 @@ EasyX 客户端、局域网里的其他玩家、本机 AI bot 都是它的客户
 
 ## 1. 构建
 
-不需要 CMake，不需要 make，就一个 `build.bat`：
+不需要 CMake，不需要 make，统一通过 `build.bat` / `build.ps1` 进行多核并行与增量编译：
 
 ```bat
-build.bat            :: 全部构建
-build.bat server     :: 只建服务端
-build.bat test       :: 只跑测试
-build.bat clean      :: 清掉 build\
+build.bat                       :: Release 全量构建（-O2，含完整单元测试）
+build.bat all debug             :: Debug 全量构建（-O0 -g，跳过单元测试）
+build.bat server debug          :: 只建 Debug 服务端（跳过单元测试）
+build.bat client debug          :: 只建 Debug 图形客户端（跳过单元测试）
+build.bat console debug         :: 只建 Debug 控制台客户端（跳过单元测试）
+build.bat test                  :: 只跑单元测试（可附加 combo/game 等过滤）
+build.bat clean                 :: 清掉 build\（可附加 debug/release）
 ```
 
-产物在 `build\` 下：`ddz_server.exe`、`ddz_console.exe`、`test_combo.exe`、`test_game.exe`。
-VSCode 里 `Ctrl+Shift+B` 走 `build.bat`。
+产物分变体存放在 `build\<variant>\`（`build\debug\` 或 `build\release\`）下：`ddz_server.exe`、`ddz_console.exe`、`ddz_client.exe` 及各 `test_*.exe`。
+VSCode 里 `Ctrl+Shift+B` 默认走 `build: all (release)`。
 
 依赖：MinGW g++（暂时硬编码本机 `C:\mingw64\bin\g++.exe`，14.3.0）+ 系统自带 winsock2。
 
@@ -32,21 +36,27 @@ VSCode 里 `Ctrl+Shift+B` 走 `build.bat`。
 **一个人 + 两个 bot：**
 
 ```bat
-build\ddz_server.exe --bots 6 --verbose
-:: 打开两个 build\ddz_console.exe（或队友的 GUI），各自 JOIN
+build\release\ddz_server.exe --bots 6 --verbose
+:: 打开两个 build\release\ddz_console.exe（或队友的 GUI），各自 JOIN
 ```
+
+GUI 启动后在主菜单选择「单人（本机服务端 + 两个 AI）」或「局域网房间」；连上会自动 READY。
+叫分时点分数，出牌时点牌选中，再点「出牌」；「提示」会自动选一手合法牌，「不要」过牌。
+选牌、出牌、不要、叫分、轮到你、炸弹/王炸、胜负都有卡通音效，另有循环播放的轻快背景音乐；
+设置页可以分别调音乐/音效音量或整体静音，牌局内按 `M` 也可以快速静音。
+音效与 BGM 均为原创合成，风格参考欢乐斗地主的欢快感。
 
 **三个 bot 自娱自乐（回归测试用）：**
 
 ```bat
-build\ddz_server.exe --bots 7 --seed 42
+build\release\ddz_server.exe --bots 7 --seed 42
 :: 终端会不停打印 [game] round N over: ...
 ```
 
 **一个假人客户端（用 bot 逻辑自动打一局）：**
 
 ```bat
-build\ddz_console.exe --port 9527 --nick alice --rounds 1
+build\release\ddz_console.exe --port 9527 --nick alice --rounds 1
 ```
 
 **手敲协议**（不需要任何客户端）：
@@ -69,6 +79,8 @@ READY
 | `--seed <n>` | 洗牌种子，0 = 用时间。固定 seed 可复现整局 |
 | `--verbose` | 打印每一条收发的协议行 |
 
+客户端是窗口程序，没有命令行参数：服务器地址、端口、昵称以及音乐/音效音量都在界面里配置。
+
 ---
 
 ## 3. 已经实现的能力
@@ -76,8 +88,10 @@ READY
 | 需求 | 实现位置 | 说明 |
 | --- | --- | --- |
 | 本机服务端 + 局域网暴露 | `src/net/tcp.cpp`、`src/server/room.cpp` | TCP，非阻塞 select，明文 |
+| EasyX 图形客户端 | `src/gui/` | 主菜单、局域网房间、牌桌、叫分/选牌/出牌/提示、结算与再来一局 |
+| 客户端音乐/音效 | `src/gui/sound.cpp`、`src/gui/sounds/` | 循环 BGM + 卡通音效，WAV 以资源形式内嵌进 exe，可分别调音量或整体静音 |
 | 本机 AI bot | `src/bot/simple_bot.cpp` | 走与真人**完全相同**的校验入口，不是第二套逻辑 |
-| 核心牌型 | `src/rules/combo.cpp` | 单张/对子/三张/三带一/三带二/顺子/炸弹/王炸 |
+| 核心牌型 | `src/rules/combo.cpp` | 单张/对子/三张/三带一/三带二/顺子/连对/飞机（纯、带单、带对）/四带二/炸弹/王炸 |
 | 出牌合法性 | `src/rules/combo.cpp` | 牌型 + 压制关系，固定 7 步校验顺序 |
 | 胜负判定 | `src/server/game.cpp` | 阵营制：地主出完地主胜，**任一农民**出完农民胜 |
 | 叫地主 | `src/server/game.cpp` | 标准 1/2/3 分制；后叫者必须叫更高分（这就是"抢"） |
@@ -103,6 +117,7 @@ src/
   server/main.cpp     控制台入口
   client/client.cpp   客户端库（内部收包线程 + 事件队列 + 本地镜像）
   bot/simple_bot.cpp  ~100 行 AI
+  gui/                EasyX 图形客户端（页面 / 控件 / 音频）
 demo/console_client/ 纯 C 写的参考客户端（自动打完整局）
 tests/               规则表驱动单测 + 状态机测试 + C 兼容性检查
 docs/                协议规范 / 接口约定 / 规则说明
@@ -138,6 +153,6 @@ docs/                协议规范 / 接口约定 / 规则说明
 
 ## 7. 还没做
 
-- GUI 客户端（`demo/gui_client/` 尚空，`build.bat` 会自动跳过）
 - 真实计分（`ddz_calc_score` 恒返回 0）、春天/反春
 - 超时判负、断线重连、多房间、观战
+- 动画质量、分辨率等设置项仍是占位，只有音量/静音真实生效

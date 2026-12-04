@@ -5,9 +5,9 @@
  *    1. 错误码是否按 docs/03-规则说明.md §4.1 的固定顺序返回；
  *    2. 任何被拒绝的动作是否**真的没有副作用**（手牌、轮次、倍数都不变）。
  * ========================================================================== */
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "game.h"
 
@@ -17,7 +17,7 @@ static int g_fail = 0;
 static void check(int cond, const char* what)
 {
     if (cond) ++g_pass;
-    else { ++g_fail; std::printf("  FAIL: %s\n", what); }
+    else { ++g_fail; printf("  FAIL: %s\n", what); }
 }
 
 static int hand_of(DdzGame* g, int seat, int* out)
@@ -59,18 +59,18 @@ static int find_pair(const int* h, int n, int* a, int* b)
 
 int main(void)
 {
-    DdzOutbox* out = (DdzOutbox*)std::calloc(1, sizeof(DdzOutbox));
+    DdzOutbox* out = (DdzOutbox*)calloc(1, sizeof(DdzOutbox));
     DdzGame*   g;
     int i, rc;
 
-    if (!out) { std::printf("oom\n"); return 1; }
+    if (!out) { printf("oom\n"); return 1; }
 
     g = game_new(20240101u);
     check(g != NULL, "game_new");
     if (!g) return 1;
 
     /* ---------------- 开局 ---------------- */
-    std::printf("[bidding]\n");
+    printf("[bidding]\n");
     game_set_first_bidder(g, 0);
     game_start(g, out);
     check(game_phase(g) == DDZ_PHASE_BIDDING, "phase is BIDDING");
@@ -80,14 +80,22 @@ int main(void)
 
     /* 顺序错误 / 越界 */
     outbox_reset(out);
-    check(game_bid(g, 1, 1, out) == DDZ_ERR_NOT_YOUR_TURN, "not your turn to bid");
-    check(game_bid(g, 0, 4, out) == DDZ_ERR_BAD_BID, "bid 4 rejected");
-    check(game_turn(g) == 0, "turn unchanged after rejected bids");
+    {
+        unsigned seq0 = game_turn_seq(g);
+        check(game_bid(g, 1, 1, out) == DDZ_ERR_NOT_YOUR_TURN, "not your turn to bid");
+        check(game_bid(g, 0, 4, out) == DDZ_ERR_BAD_BID, "bid 4 rejected");
+        check(game_turn(g) == 0, "turn unchanged after rejected bids");
+        check(game_turn_seq(g) == seq0, "turn_seq unchanged after rejected bids");
+    }
 
     /* 必须高于当前最高分 */
     check(game_bid(g, 0, 1, out) == 0, "seat0 bids 1");
     check(game_turn(g) == 1, "turn moves to seat1");
-    check(game_bid(g, 1, 1, out) == DDZ_ERR_BAD_BID, "cannot bid the same score");
+    {
+        unsigned seq1 = game_turn_seq(g);
+        check(game_bid(g, 1, 1, out) == DDZ_ERR_BAD_BID, "cannot bid the same score");
+        check(game_turn_seq(g) == seq1, "turn_seq unchanged after duplicate-score bid");
+    }
     check(game_bid(g, 1, 0, out) == 0, "seat1 passes");
     check(game_bid(g, 2, 3, out) == 0, "seat2 bids 3");
     check(game_phase(g) == DDZ_PHASE_PLAYING, "phase is PLAYING");
@@ -95,13 +103,18 @@ int main(void)
     check(game_base(g) == 3, "base == 3");
     check(game_hand_count(g, 2) == 20, "landlord has 20 cards");
     check(game_turn(g) == 2, "landlord leads");
+    check(game_is_lead(g) == 1, "landlord is leading");
 
     /* ---------------- 出牌校验 ---------------- */
-    std::printf("[playing]\n");
+    printf("[playing]\n");
     /* 首出不能 PASS */
     outbox_reset(out);
-    check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "leader cannot pass");
-    check(game_turn(g) == 2, "turn unchanged after must-beat");
+    {
+        unsigned seq_play = game_turn_seq(g);
+        check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "leader cannot pass");
+        check(game_turn(g) == 2, "turn unchanged after must-beat");
+        check(game_turn_seq(g) == seq_play, "turn_seq unchanged after must-beat");
+    }
 
     /* 出不在手上的牌 */
     {
@@ -114,8 +127,10 @@ int main(void)
             for (j = 0; j < n2; ++j) if (h2[j] == i) owned = 1;
             if (!owned) { bad = i; break; }
         }
+        unsigned seq_before = game_turn_seq(g);
         check(game_play(g, 2, &bad, 1, out) == DDZ_ERR_CARD_NOT_OWNED, "card not owned");
         check(game_hand_count(g, 2) == 20, "hand unchanged after not-owned");
+        check(game_turn_seq(g) == seq_before, "turn_seq unchanged after not-owned");
     }
 
     /* 打两张不同点数的牌 -> 2001 */
@@ -136,11 +151,14 @@ int main(void)
     {
         int h2[DDZ_MAX_HAND];
         int one;
+        unsigned seq_before = game_turn_seq(g);
         hand_of(g, 2, h2);
         one = h2[0];
         check(game_play(g, 2, &one, 1, out) == 0, "landlord plays a single");
         check(game_hand_count(g, 2) == 19, "landlord now has 19");
         check(game_turn(g) == 0, "turn moves to seat0");
+        check(game_is_lead(g) == 0, "seat0 is not leading");
+        check(game_turn_seq(g) == seq_before + 1u, "turn_seq increments on play");
     }
 
     /* 压不过：出两张不同点数（非法）已测；这里测「牌型不同不能压」 */
@@ -162,18 +180,37 @@ int main(void)
     check(game_pass(g, 0, out) == 0, "seat0 passes");
     check(game_pass(g, 1, out) == 0, "seat1 passes");
     check(game_turn(g) == 2, "lead returns to landlord");
+    check(game_is_lead(g) == 1, "landlord leads again after two passes");
     {
         char buf[DDZ_LINE_MAX];
         int found = 0;
         for (i = 0; i < out->n; ++i) {
-            if (std::strncmp(out->line[i], "TURN 2 1 ", 9) == 0) found = 1;
+            if (strncmp(out->line[i], "TURN 2 1 ", 9) == 0) found = 1;
         }
         check(found, "TURN with lead=1 was emitted after two passes");
         (void)buf;
     }
 
+    /* 首出手动 PASS 仍被拒绝，但超时 PASS (game_timeout_pass) 可将首出权移交下一家 */
+    {
+        unsigned seq_lead = game_turn_seq(g);
+        check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "manual pass on lead still returns MUST_BEAT");
+        check(game_turn_seq(g) == seq_lead, "turn_seq unchanged after rejected lead pass");
+
+        outbox_reset(out);
+        check(game_timeout_pass(g, 2, out) == 0, "game_timeout_pass succeeds on lead");
+        check(game_hand_count(g, 2) == 19, "hand unchanged after lead timeout pass");
+        check(game_turn(g) == 0, "turn advances to seat0 after lead timeout pass");
+        check(game_is_lead(g) == 1, "next seat receives lead=1 after lead timeout pass");
+        check(game_turn_seq(g) == seq_lead + 1u, "turn_seq increments on lead timeout pass");
+        check(out->n == 2 &&
+              strcmp(out->line[0], "PASSED 2") == 0 &&
+              strcmp(out->line[1], "TURN 0 1 -1 0 0 0") == 0,
+              "game_timeout_pass emits PASSED 2 and TURN 0 1 -1 0 0 0");
+    }
+
     /* ---------------- 叫分：全不叫应流局重发 ---------------- */
-    std::printf("[redeal]\n");
+    printf("[redeal]\n");
     game_start(g, out);
     game_set_first_bidder(g, 0);
     game_abort(g);
@@ -192,7 +229,7 @@ int main(void)
     }
 
     /* ---------------- 通用合法性：解出来的一手必须能打 ---------------- */
-    std::printf("[sanity]\n");
+    printf("[sanity]\n");
     game_set_first_bidder(g, -1);
     {
         int j;
@@ -238,8 +275,8 @@ int main(void)
     }
 
     game_free(g);
-    std::free(out);
+    free(out);
 
-    std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
