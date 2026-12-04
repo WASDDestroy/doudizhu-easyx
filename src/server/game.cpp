@@ -33,6 +33,7 @@ struct DdzGame {
 
     int win_side;
     int win_seat;
+    unsigned turn_seq;
 };
 
 /* ------------------------------------------------------------- outbox */
@@ -162,6 +163,7 @@ static void become_landlord(DdzGame* g, int seat, DdzOutbox* out)
     g->last.type = DDZ_COMBO_NONE;
     g->last.main = 0;
     g->last.len = 0;
+    ++g->turn_seq;
 
     outbox_add(out, -1, "TURN %d 1 -1 0 0 0", seat);
 }
@@ -203,6 +205,7 @@ void game_start(DdzGame* g, DdzOutbox* out)
     } else {
         g->cur = (int)(rng_next(&g->rng) % DDZ_NUM_SEATS);
     }
+    ++g->turn_seq;
 
     outbox_add(out, -1, "START %d", g->cur);
 
@@ -234,6 +237,7 @@ void game_abort(DdzGame* g)
     g->last.len = 0;
     g->win_side = -1;
     g->win_seat = -1;
+    ++g->turn_seq;
 }
 
 /* ---------------------------------------------------------------- 叫分 */
@@ -270,6 +274,7 @@ int game_bid(DdzGame* g, int seat, int score, DdzOutbox* out)
     }
 
     g->cur = (seat + 1) % DDZ_NUM_SEATS;
+    ++g->turn_seq;
     outbox_add(out, -1, "BID_TURN %d %d", g->cur, g->top_bid);
     return 0;
 }
@@ -281,6 +286,7 @@ static void finish(DdzGame* g, int seat, DdzOutbox* out)
     g->phase = DDZ_PHASE_OVER;
     g->win_seat = seat;
     g->win_side = (seat == g->landlord) ? DDZ_SIDE_LANDLORD : DDZ_SIDE_FARMER;
+    ++g->turn_seq;
 
     /* 得分 stub：base / mult 是真值，三家得分恒为 0 */
     outbox_add(out, -1, "OVER %d %d %d %d 0 0 0",
@@ -345,6 +351,7 @@ int game_play(DdzGame* g, int seat, const int* cards, int n, DdzOutbox* out)
     }
 
     g->cur = (seat + 1) % DDZ_NUM_SEATS;
+    ++g->turn_seq;
     outbox_add(out, -1, "TURN %d 0 %d %d %d %d",
                g->cur, g->last_seat, g->last.type, g->last.main, g->last.len);
     return 0;
@@ -369,9 +376,11 @@ int game_pass(DdzGame* g, int seat, DdzOutbox* out)
         g->last.main = 0;
         g->last.len = 0;
         g->cur = lead;
+        ++g->turn_seq;
         outbox_add(out, -1, "TURN %d 1 -1 0 0 0", lead);
     } else {
         g->cur = (seat + 1) % DDZ_NUM_SEATS;
+        ++g->turn_seq;
         outbox_add(out, -1, "TURN %d 0 %d %d %d %d",
                    g->cur, g->last_seat, g->last.type, g->last.main, g->last.len);
     }
@@ -382,6 +391,8 @@ int game_pass(DdzGame* g, int seat, DdzOutbox* out)
 
 int game_phase(const DdzGame* g)      { return g ? g->phase : DDZ_PHASE_WAITING; }
 int game_turn(const DdzGame* g)       { return g ? g->cur : -1; }
+int game_is_lead(const DdzGame* g)    { return (g && g->last_seat < 0) ? 1 : 0; }
+unsigned game_turn_seq(const DdzGame* g) { return g ? g->turn_seq : 0u; }
 int game_landlord(const DdzGame* g)   { return g ? g->landlord : -1; }
 int game_base(const DdzGame* g)       { return g ? g->base : 0; }
 int game_mult(const DdzGame* g)       { return g ? g->mult : 1; }

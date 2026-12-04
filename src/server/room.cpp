@@ -53,6 +53,13 @@ struct DdzServer {
     DWORD           bot_wait_start;
     DWORD           bot_wait_ms;
     unsigned        bot_rng;
+
+    DWORD           bid_timeout_ms;   /* 0 = 禁用 */
+    DWORD           play_timeout_ms;  /* 0 = 禁用 */
+    int             turn_timer_active;
+    unsigned        turn_timer_seq;
+    DWORD           turn_timer_start;
+    DWORD           turn_timer_ms;
 };
 
 static char g_err[256] = "";
@@ -187,6 +194,8 @@ static int parse_int(const char* tok, int* out)
 /* ------------------------------------------------------------ 牌局驱动 */
 
 static void drive_bots(DdzServer* s);
+static void sync_turn_timer(DdzServer* s);
+static void drive_turn_timeout(DdzServer* s);
 
 static void reset_ready(DdzServer* s)
 {
@@ -229,6 +238,56 @@ static void schedule_bot_wait(DdzServer* s, int seat, int phase)
     vlog(s, "[bot] seat %d waiting %u ms (phase=%d)", seat, (unsigned)s->bot_wait_ms, phase);
 }
 
+static void clear_turn_timer(DdzServer* s)
+{
+    if (!s) return;
+    s->turn_timer_active = 0;
+    s->turn_timer_seq    = 0u;
+    s->turn_timer_start  = 0u;
+    s->turn_timer_ms     = 0u;
+}
+
+static DWORD turn_timeout_limit_ms(const DdzServer* s, int phase)
+{
+    if (!s) return 0u;
+    if (phase == DDZ_PHASE_BIDDING) return s->bid_timeout_ms;
+    if (phase == DDZ_PHASE_PLAYING) return s->play_timeout_ms;
+    return 0u;
+}
+
+static void sync_turn_timer(DdzServer* s)
+{
+    int ph, t;
+    DWORD limit_ms;
+    unsigned seq;
+
+    if (!s || !s->game) return;
+    ph = game_phase(s->game);
+    t  = game_turn(s->game);
+
+    if ((ph != DDZ_PHASE_BIDDING && ph != DDZ_PHASE_PLAYING) ||
+        t < 0 || t >= DDZ_NUM_SEATS || s->is_bot[t]) {
+        clear_turn_timer(s);
+        return;
+    }
+
+    limit_ms = turn_timeout_limit_ms(s, ph);
+    if (limit_ms == 0u) {
+        clear_turn_timer(s);
+        return;
+    }
+
+    seq = game_turn_seq(s->game);
+    if (!s->turn_timer_active || s->turn_timer_seq != seq) {
+        s->turn_timer_active = 1;
+        s->turn_timer_seq    = seq;
+        s->turn_timer_start  = GetTickCount();
+        s->turn_timer_ms     = limit_ms;
+        vlog(s, "[timer] seat %d armed %u ms (phase=%d, seq=%u)",
+             t, (unsigned)limit_ms, ph, seq);
+    }
+}
+
 static void check_start(DdzServer* s)
 {
     int i;
@@ -246,6 +305,7 @@ static void check_start(DdzServer* s)
     game_start(s->game, s->out);
     flush(s);
     clear_bot_wait(s);
+    sync_turn_timer(s);
 }
 
 static void after_action(DdzServer* s)
@@ -258,6 +318,7 @@ static void after_action(DdzServer* s)
 
         /* 一局结束：回到 WAITING，人类需要重新 READY（bot 始终就绪） */
         clear_bot_wait(s);
+        clear_turn_timer(s);
         reset_ready(s);
         game_abort(s->game);
     }
@@ -329,6 +390,56 @@ static void drive_bots(DdzServer* s)
         t >= 0 && t < DDZ_NUM_SEATS && s->is_bot[t]) {
         schedule_bot_wait(s, t, ph);
     }
+    sync_turn_timer(s);
+}
+
+static void drive_turn_timeout(DdzServer* s)
+{
+    int ph, t, rc;
+
+    sync_turn_timer(s);
+    if (!s || !s->turn_timer_active) return;
+    if ((DWORD)(GetTickCount() - s->turn_timer_start) < s->turn_timer_ms) return;
+
+    ph = game_phase(s->game);
+    t  = game_turn(s->game);
+    clear_turn_timer(s);
+
+    if (t < 0 || t >= DDZ_NUM_SEATS || s->is_bot[t]) return;
+
+    if (ph == DDZ_PHASE_BIDDING) {
+        vlog(s, "[timeout] seat %d bid timeout -> auto bid 0", t);
+        rc = game_bid(s->game, t, 0, s->out);
+        if (rc != 0) return;
+        flush(s);
+        after_action(s);
+    } else if (ph == DDZ_PHASE_PLAYING) {
+        if (!game_is_lead(s->game)) {
+            vlog(s, "[timeout] seat %d play timeout -> auto pass", t);
+            rc = game_pass(s->game, t, s->out);
+            if (rc != 0) return;
+        } else {
+            int hand[DDZ_MAX_HAND];
+            int cards[DDZ_MAX_HAND];
+            int hand_n = game_hand(s->game, t, hand, DDZ_MAX_HAND);
+            int n = ddz_hint(hand, hand_n, NULL, cards, DDZ_MAX_HAND);
+            if (n <= 0 && hand_n > 0) {
+                cards[0] = hand[0];
+                n = 1;
+            }
+            if (n <= 0) return;
+            vlog(s, "[timeout] seat %d lead timeout -> auto play card %d", t, cards[0]);
+            rc = game_play(s->game, t, cards, n, s->out);
+            if (rc != 0) return;
+        }
+        flush(s);
+        after_action(s);
+    } else {
+        return;
+    }
+
+    drive_bots(s);
+    sync_turn_timer(s);
 }
 
 /* ------------------------------------------------------------ 连接管理 */
@@ -425,6 +536,7 @@ static void on_disconnect(DdzServer* s, int seat)
 
     if (game_phase(s->game) != DDZ_PHASE_WAITING) {
         clear_bot_wait(s);
+        clear_turn_timer(s);
         game_abort(s->game);
         reset_ready(s);
         broadcast(s, "INFO aborted: player left");
@@ -510,6 +622,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         if (rc != 0) { send_err(s, seat, rc); return; }
         flush(s);
         drive_bots(s);
+        sync_turn_timer(s);
         return;
     }
 
@@ -531,6 +644,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         flush(s);
         after_action(s);
         drive_bots(s);
+        sync_turn_timer(s);
         return;
     }
 
@@ -539,6 +653,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
         if (rc != 0) { send_err(s, seat, rc); return; }
         flush(s);
         drive_bots(s);
+        sync_turn_timer(s);
         return;
     }
 
@@ -820,6 +935,7 @@ static void step(DdzServer* s)
 
     check_start(s);
     drive_bots(s);
+    drive_turn_timeout(s);
 }
 
 /* ---------------------------------------------------------------- API */
@@ -848,7 +964,22 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     s->seed_used = s->cfg.seed ? s->cfg.seed : (unsigned)time(NULL);
     s->bot_rng = s->seed_used ^ (unsigned)GetTickCount() ^ 0x9E3779B9u;
     if (s->bot_rng == 0) s->bot_rng = 2463534242u;
+    if (s->cfg.bid_timeout_ms < 0) {
+        s->bid_timeout_ms = 0u;
+    } else if (s->cfg.bid_timeout_ms == 0) {
+        s->bid_timeout_ms = (DWORD)DDZ_BID_TIMEOUT_SEC * 1000u;
+    } else {
+        s->bid_timeout_ms = (DWORD)s->cfg.bid_timeout_ms;
+    }
+    if (s->cfg.play_timeout_ms < 0) {
+        s->play_timeout_ms = 0u;
+    } else if (s->cfg.play_timeout_ms == 0) {
+        s->play_timeout_ms = (DWORD)DDZ_PLAY_TIMEOUT_SEC * 1000u;
+    } else {
+        s->play_timeout_ms = (DWORD)s->cfg.play_timeout_ms;
+    }
     clear_bot_wait(s);
+    clear_turn_timer(s);
     s->game = game_new(s->seed_used);
     if (!s->out || !s->game) {
         set_err("out of memory");

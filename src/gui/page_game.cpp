@@ -171,7 +171,7 @@ static void tick_deal_anim(PageGame* pg, const AppState* app)
         cancel_deal_anim(pg);
         if (deferred && app->client && !pg->round_over && !pg->disconnected &&
             ddz_client_phase(app->client) == DDZ_PHASE_BIDDING) {
-            widget_timer_start(&pg->timer, 20);
+            widget_timer_start(&pg->timer, DDZ_BID_TIMEOUT_SEC);
             if (ddz_client_turn(app->client) == ddz_client_my_seat(app->client)) {
                 sound_play(SND_TURN);
             }
@@ -198,7 +198,7 @@ static void tick_deal_anim(PageGame* pg, const AppState* app)
         cancel_deal_anim(pg);
         if (deferred && app && app->client && !pg->round_over && !pg->disconnected &&
             ddz_client_phase(app->client) == DDZ_PHASE_BIDDING) {
-            widget_timer_start(&pg->timer, 20);
+            widget_timer_start(&pg->timer, DDZ_BID_TIMEOUT_SEC);
             if (ddz_client_turn(app->client) == ddz_client_my_seat(app->client)) {
                 sound_play(SND_TURN);
             }
@@ -957,7 +957,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         if (pg->pending_deal_anim || pg->deal_anim.active) {
             pg->deal_anim.deferred_bid_turn = 1;
         } else {
-            widget_timer_start(&pg->timer, 20);
+            widget_timer_start(&pg->timer, DDZ_BID_TIMEOUT_SEC);
         }
         if (e->seat == ddz_client_my_seat(app->client)) {
             if (!pg->pending_deal_anim && !pg->deal_anim.active) {
@@ -1034,7 +1034,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         } else {
             memset(&pg->last_combo, 0, sizeof(pg->last_combo));
         }
-        widget_timer_start(&pg->timer, 30);
+        widget_timer_start(&pg->timer, DDZ_PLAY_TIMEOUT_SEC);
         if (e->seat == ddz_client_my_seat(app->client)) {
             sound_play(SND_TURN);
             wcsncpy(pg->status_banner,

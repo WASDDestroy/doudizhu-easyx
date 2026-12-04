@@ -300,11 +300,13 @@ int main(void)
 
 ```c
 typedef struct {
-    int      port;         /* 监听端口，0 → 默认 9527 */
-    int      bot_seats;    /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
-    int      first_bidder; /* 首个叫分座位；-1 = 随机 */
-    unsigned seed;         /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
-    int      verbose;      /* 1 = 打印每条收发（调试用） */
+    int      port;            /* 监听端口，0 → 默认 9527 */
+    int      bot_seats;       /* 位掩码：bit0=座位0 是 bot，bit1=座位1，bit2=座位2 */
+    int      first_bidder;    /* 首个叫分座位；-1 = 随机 */
+    unsigned seed;            /* 洗牌种子；0 = 用时间。固定 seed 可复现对局 */
+    int      verbose;         /* 1 = 打印每条收发（调试用） */
+    int      bid_timeout_ms;  /* 叫分超时毫秒；0 = 默认 20000，<0 = 禁用 */
+    int      play_timeout_ms; /* 出牌超时毫秒；0 = 默认 30000，<0 = 禁用 */
 } DdzServerConfig;
 
 DdzServer* ddz_server_new(const DdzServerConfig* cfg);

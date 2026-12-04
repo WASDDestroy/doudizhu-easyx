@@ -80,14 +80,22 @@ int main(void)
 
     /* 顺序错误 / 越界 */
     outbox_reset(out);
-    check(game_bid(g, 1, 1, out) == DDZ_ERR_NOT_YOUR_TURN, "not your turn to bid");
-    check(game_bid(g, 0, 4, out) == DDZ_ERR_BAD_BID, "bid 4 rejected");
-    check(game_turn(g) == 0, "turn unchanged after rejected bids");
+    {
+        unsigned seq0 = game_turn_seq(g);
+        check(game_bid(g, 1, 1, out) == DDZ_ERR_NOT_YOUR_TURN, "not your turn to bid");
+        check(game_bid(g, 0, 4, out) == DDZ_ERR_BAD_BID, "bid 4 rejected");
+        check(game_turn(g) == 0, "turn unchanged after rejected bids");
+        check(game_turn_seq(g) == seq0, "turn_seq unchanged after rejected bids");
+    }
 
     /* 必须高于当前最高分 */
     check(game_bid(g, 0, 1, out) == 0, "seat0 bids 1");
     check(game_turn(g) == 1, "turn moves to seat1");
-    check(game_bid(g, 1, 1, out) == DDZ_ERR_BAD_BID, "cannot bid the same score");
+    {
+        unsigned seq1 = game_turn_seq(g);
+        check(game_bid(g, 1, 1, out) == DDZ_ERR_BAD_BID, "cannot bid the same score");
+        check(game_turn_seq(g) == seq1, "turn_seq unchanged after duplicate-score bid");
+    }
     check(game_bid(g, 1, 0, out) == 0, "seat1 passes");
     check(game_bid(g, 2, 3, out) == 0, "seat2 bids 3");
     check(game_phase(g) == DDZ_PHASE_PLAYING, "phase is PLAYING");
@@ -95,13 +103,18 @@ int main(void)
     check(game_base(g) == 3, "base == 3");
     check(game_hand_count(g, 2) == 20, "landlord has 20 cards");
     check(game_turn(g) == 2, "landlord leads");
+    check(game_is_lead(g) == 1, "landlord is leading");
 
     /* ---------------- 出牌校验 ---------------- */
     printf("[playing]\n");
     /* 首出不能 PASS */
     outbox_reset(out);
-    check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "leader cannot pass");
-    check(game_turn(g) == 2, "turn unchanged after must-beat");
+    {
+        unsigned seq_play = game_turn_seq(g);
+        check(game_pass(g, 2, out) == DDZ_ERR_MUST_BEAT, "leader cannot pass");
+        check(game_turn(g) == 2, "turn unchanged after must-beat");
+        check(game_turn_seq(g) == seq_play, "turn_seq unchanged after must-beat");
+    }
 
     /* 出不在手上的牌 */
     {
@@ -114,8 +127,10 @@ int main(void)
             for (j = 0; j < n2; ++j) if (h2[j] == i) owned = 1;
             if (!owned) { bad = i; break; }
         }
+        unsigned seq_before = game_turn_seq(g);
         check(game_play(g, 2, &bad, 1, out) == DDZ_ERR_CARD_NOT_OWNED, "card not owned");
         check(game_hand_count(g, 2) == 20, "hand unchanged after not-owned");
+        check(game_turn_seq(g) == seq_before, "turn_seq unchanged after not-owned");
     }
 
     /* 打两张不同点数的牌 -> 2001 */
@@ -136,11 +151,14 @@ int main(void)
     {
         int h2[DDZ_MAX_HAND];
         int one;
+        unsigned seq_before = game_turn_seq(g);
         hand_of(g, 2, h2);
         one = h2[0];
         check(game_play(g, 2, &one, 1, out) == 0, "landlord plays a single");
         check(game_hand_count(g, 2) == 19, "landlord now has 19");
         check(game_turn(g) == 0, "turn moves to seat0");
+        check(game_is_lead(g) == 0, "seat0 is not leading");
+        check(game_turn_seq(g) == seq_before + 1u, "turn_seq increments on play");
     }
 
     /* 压不过：出两张不同点数（非法）已测；这里测「牌型不同不能压」 */
@@ -162,6 +180,7 @@ int main(void)
     check(game_pass(g, 0, out) == 0, "seat0 passes");
     check(game_pass(g, 1, out) == 0, "seat1 passes");
     check(game_turn(g) == 2, "lead returns to landlord");
+    check(game_is_lead(g) == 1, "landlord leads again after two passes");
     {
         char buf[DDZ_LINE_MAX];
         int found = 0;

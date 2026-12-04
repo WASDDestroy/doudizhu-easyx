@@ -19,6 +19,9 @@
 #define DDZ_NICK_LEN           32
 #define DDZ_TEXT_LEN           64
 
+#define DDZ_BID_TIMEOUT_SEC    20      /* 叫分倒计时默认秒数 */
+#define DDZ_PLAY_TIMEOUT_SEC   30      /* 出牌倒计时默认秒数 */
+
 /* ---------------------------------------------------------------- 牌 */
 #define DDZ_NUM_CARDS          54
 #define DDZ_CARD_JOKER_SMALL   52

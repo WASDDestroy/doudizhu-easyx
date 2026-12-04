@@ -46,7 +46,7 @@ function Show-Usage {
     Write-Host "  debug     -O0 -g, skip unit tests (unless target is test)"
     Write-Host ""
     Write-Host "Test filters (for target=test):"
-    Write-Host "  c_compat, combo, game, lan_scan, async_connect, rematch, display_monitor"
+    Write-Host "  c_compat, combo, game, lan_scan, async_connect, rematch, timeout, display_monitor"
     Write-Host ""
     Write-Host "Options:"
     Write-Host "  -j<N> | -j <N>   Parallel jobs (default: processor count)"
@@ -69,7 +69,7 @@ if ($env:JOBS -and ($env:JOBS -match '^\d+$')) {
     if ($envJobs -ge 1) { $Jobs = $envJobs }
 }
 
-$ValidTests = @("c_compat", "combo", "game", "lan_scan", "async_connect", "rematch", "display_monitor")
+$ValidTests = @("c_compat", "combo", "game", "lan_scan", "async_connect", "rematch", "timeout", "display_monitor")
 
 $i = 0
 while ($i -lt $args.Count) {
@@ -658,6 +658,13 @@ try {
                 Name = "rematch"
                 Type = "exe"
                 Sources = @("tests\test_rematch.cpp", "src\server\room.cpp", "src\server\game.cpp", "src\bot\simple_bot.cpp") + $SharedSrc
+                Libs = $NetLibs
+                TestLang = "cxx"
+            },
+            @{
+                Name = "timeout"
+                Type = "exe"
+                Sources = @("tests\test_timeout.cpp", "src\server\room.cpp", "src\server\game.cpp", "src\bot\simple_bot.cpp") + $SharedSrc
                 Libs = $NetLibs
                 TestLang = "cxx"
             },

@@ -34,9 +34,12 @@ int ddz_c_compat_probe(void)
     cfg.first_bidder = -1;
     cfg.seed = 0;
     cfg.verbose = 0;
+    cfg.bid_timeout_ms = 0;
+    cfg.play_timeout_ms = 0;
 
     r.port = DDZ_DEFAULT_PORT;
     r.occupied = 0;
 
-    return c.type + e.type + v.seat + cfg.port + r.port;
+    return c.type + e.type + v.seat + cfg.port + r.port +
+           DDZ_BID_TIMEOUT_SEC + DDZ_PLAY_TIMEOUT_SEC;
 }
