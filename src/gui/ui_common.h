@@ -69,6 +69,9 @@ typedef struct {
 #define UI_COL_BTN            RGB(48, 60, 82)
 #define UI_COL_BTN_HOVER      RGB(66, 82, 110)
 #define UI_COL_BTN_PRESS      RGB(36, 46, 64)
+#define UI_COL_DANGER_BTN     RGB(178, 48, 56)
+#define UI_COL_DANGER_HOVER   RGB(208, 64, 72)
+#define UI_COL_DANGER_PRESS   RGB(142, 34, 42)
 #define UI_COL_BTN_DISABLED   RGB(38, 44, 56)
 #define UI_COL_TEXT           RGB(240, 244, 250)
 #define UI_COL_TEXT_MUTED     RGB(154, 168, 190)
@@ -105,6 +108,7 @@ void   ui_draw_text_rect(const UiRect* r, const wchar_t* text,
                          COLORREF color, int font_h, int bold, UINT align);
 
 void   ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius);
+void   ui_draw_dim_overlay(int alpha);
 
 int            ui_resolution_count(void);
 void           ui_resolution_get(int idx, int* out_w, int* out_h);

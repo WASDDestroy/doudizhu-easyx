@@ -345,13 +345,6 @@ static void show_toast(PageGame* pg, const wchar_t* msg)
     pg->toast_expire_tick = GetTickCount() + 2600;
 }
 
-static void sync_sound_button(PageGame* pg, const AppState* app)
-{
-    if (!pg || !app) return;
-    widget_button_set_label(&pg->btn_sound,
-                            app->settings.muted ? L"音效: 关" : L"音效: 开");
-}
-
 static void toggle_mute(PageGame* pg, AppState* app)
 {
     if (!pg || !app) return;
@@ -359,8 +352,86 @@ static void toggle_mute(PageGame* pg, AppState* app)
     sound_apply_settings(app->settings.music_volume, app->settings.sfx_volume,
                          app->settings.muted);
     settings_store_save(&app->settings);
-    sync_sound_button(pg, app);
     show_toast(pg, app->settings.muted ? L"已静音：音效与背景音乐" : L"已开启音效与背景音乐");
+}
+
+static void reset_button_interaction(WidgetButton* b)
+{
+    if (!b) return;
+    b->pressed = 0;
+    widget_hover_reset(&b->hover);
+}
+
+static void reset_pause_button_states(PageGame* pg)
+{
+    if (!pg) return;
+    reset_button_interaction(&pg->btn_pause_resume);
+    reset_button_interaction(&pg->btn_pause_settings);
+    reset_button_interaction(&pg->btn_pause_quit);
+    reset_button_interaction(&pg->btn_confirm_cancel);
+    reset_button_interaction(&pg->btn_confirm_quit);
+}
+
+static void reset_table_interaction_states(PageGame* pg)
+{
+    int i;
+    if (!pg) return;
+    reset_button_interaction(&pg->btn_pause);
+    reset_button_interaction(&pg->btn_sort);
+    reset_button_interaction(&pg->btn_ready);
+    reset_button_interaction(&pg->btn_fill_bots);
+    reset_button_interaction(&pg->btn_again);
+    reset_button_interaction(&pg->btn_back_menu);
+    reset_button_interaction(&pg->btn_bid0);
+    reset_button_interaction(&pg->btn_bid1);
+    reset_button_interaction(&pg->btn_bid2);
+    reset_button_interaction(&pg->btn_bid3);
+    reset_button_interaction(&pg->btn_play);
+    reset_button_interaction(&pg->btn_pass);
+    reset_button_interaction(&pg->btn_hint);
+    widget_hover_reset(&pg->avatar_left.hover);
+    widget_hover_reset(&pg->avatar_right.hover);
+    widget_hover_reset(&pg->avatar_self.hover);
+    widget_hover_reset(&pg->banner_hover);
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        widget_hover_reset(&pg->pass_hover[i]);
+    }
+}
+
+static void open_pause_menu(PageGame* pg)
+{
+    if (!pg) return;
+    pg->pause_menu_open = 1;
+    pg->quit_confirm_open = 0;
+    reset_table_interaction_states(pg);
+    reset_pause_button_states(pg);
+}
+
+static void layout_pause_modals(PageGame* pg)
+{
+    int pw = 420;
+    int ph = 408;
+    int px;
+    int py;
+    int qw = 380;
+    int qh = 204;
+    int qx;
+    int qy;
+
+    if (!pg) return;
+    px = (pg->gs.win_w - pw) / 2;
+    py = (pg->gs.win_h - ph) / 2;
+    pg->pause_panel_rect = ui_rect_make(px, py, pw, ph);
+    pg->btn_pause_resume.rect = ui_rect_make(px + 36, py + 82, 348, 46);
+    pg->btn_pause_settings.rect = ui_rect_make(px + 36, py + 142, 348, 46);
+    pg->btn_pause_quit.rect = ui_rect_make(px + 36, py + 202, 348, 46);
+    pg->pause_info_rect = ui_rect_make(px + 28, py + 278, 364, 110);
+
+    qx = (pg->gs.win_w - qw) / 2;
+    qy = (pg->gs.win_h - qh) / 2;
+    pg->confirm_panel_rect = ui_rect_make(qx, qy, qw, qh);
+    pg->btn_confirm_cancel.rect = ui_rect_make(qx + 28, qy + 138, 152, 44);
+    pg->btn_confirm_quit.rect = ui_rect_make(qx + 200, qy + 138, 152, 44);
 }
 
 static void reset_table_state(PageGame* pg)
@@ -395,8 +466,9 @@ static void reset_table_state(PageGame* pg)
     widget_hover_reset(&pg->avatar_left.hover);
     widget_hover_reset(&pg->avatar_right.hover);
     widget_hover_reset(&pg->avatar_self.hover);
-    widget_hover_reset(&pg->room_info_hover);
     widget_hover_reset(&pg->banner_hover);
+    pg->pause_menu_open = 0;
+    pg->quit_confirm_open = 0;
     pg->toast_msg[0] = L'\0';
     pg->toast_expire_tick = 0;
     wcsncpy(pg->status_banner, L"正在连接牌桌...", 127);
@@ -476,10 +548,20 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
     widget_avatar_init(&pg->avatar_self, pg->gs.self_avatar_rect, 1, 0);
     widget_timer_init(&pg->timer, pg->gs.timer_rect);
 
-    widget_button_init(&pg->btn_leave, pg->gs.btn_leave_rect, L"返回菜单", 0);
-    widget_button_init(&pg->btn_sort, pg->gs.sort_btn_rect, L"一键理牌", 0);
-    widget_button_init(&pg->btn_sound, pg->gs.sound_btn_rect, L"音效: 开", 0);
+    widget_button_init(&pg->btn_pause, pg->gs.btn_pause_rect, L"暂停", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_sort, pg->gs.sort_btn_rect, L"一键理牌", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_pause_resume, ui_rect_make(0, 0, 348, 46), L"继续游戏",
+                       WIDGET_BTN_STYLE_PRIMARY);
+    widget_button_init(&pg->btn_pause_settings, ui_rect_make(0, 0, 348, 46), L"打开设置",
+                       WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_pause_quit, ui_rect_make(0, 0, 348, 46), L"退出游戏",
+                       WIDGET_BTN_STYLE_DANGER);
+    widget_button_init(&pg->btn_confirm_cancel, ui_rect_make(0, 0, 152, 44), L"取消",
+                       WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_confirm_quit, ui_rect_make(0, 0, 152, 44), L"确认退出",
+                       WIDGET_BTN_STYLE_DANGER);
     layout_center_buttons(pg);
+    layout_pause_modals(pg);
     reset_table_state(pg);
 }
 
@@ -492,10 +574,10 @@ void page_game_layout(PageGame* pg, int win_w, int win_h)
     pg->avatar_right.rect = pg->gs.right_avatar_rect;
     pg->avatar_self.rect = pg->gs.self_avatar_rect;
     pg->timer.rect = pg->gs.timer_rect;
-    pg->btn_leave.rect = pg->gs.btn_leave_rect;
+    pg->btn_pause.rect = pg->gs.btn_pause_rect;
     pg->btn_sort.rect = pg->gs.sort_btn_rect;
-    pg->btn_sound.rect = pg->gs.sound_btn_rect;
     layout_center_buttons(pg);
+    layout_pause_modals(pg);
 }
 
 static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_mask,
@@ -558,7 +640,6 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     net_local_ip(pg->host_ip_display, sizeof(pg->host_ip_display));
     net_shutdown();
 
-    sync_sound_button(pg, app);
     widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     return 1;
 }
@@ -637,7 +718,6 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
     pg->join_in_progress = 1;
     pg->join_start_tick = GetTickCount();
     pg->join_timeout_ms = DDZ_CONNECT_TIMEOUT_MS;
-    sync_sound_button(pg, app);
     widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     return 1;
 }
@@ -702,7 +782,6 @@ JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf
 
     if (got_connected) {
         pg->join_in_progress = 0;
-        sync_sound_button(pg, app);
         return JOIN_POLL_SUCCESS;
     }
 
@@ -738,10 +817,21 @@ void page_game_stop(PageGame* pg, AppState* app)
     }
     if (pg) {
         pg->join_in_progress = 0;
+        pg->pause_menu_open = 0;
+        pg->quit_confirm_open = 0;
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
         widget_timer_stop(&pg->timer);
     }
+}
+
+void page_game_on_return_from_settings(PageGame* pg)
+{
+    if (!pg) return;
+    pg->pause_menu_open = 0;
+    pg->quit_confirm_open = 0;
+    reset_pause_button_states(pg);
+    reset_table_interaction_states(pg);
 }
 
 static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
@@ -1074,26 +1164,67 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
 
     if (!pg || !app || !msg) return GAME_ACT_NONE;
 
-    /* 游戏内按 M 或点左上角按钮，快速静音/恢复 */
+    if (msg->message == WM_KEYDOWN && msg->vkcode == VK_ESCAPE) {
+        sound_play(SND_CLICK);
+        if (pg->quit_confirm_open) {
+            pg->quit_confirm_open = 0;
+            reset_pause_button_states(pg);
+        } else if (pg->pause_menu_open) {
+            pg->pause_menu_open = 0;
+            reset_pause_button_states(pg);
+        } else {
+            open_pause_menu(pg);
+        }
+        return GAME_ACT_NONE;
+    }
+
+    if (pg->pause_menu_open) {
+        if (pg->quit_confirm_open) {
+            if (widget_button_handle(&pg->btn_confirm_cancel, msg)) {
+                sound_play(SND_CLICK);
+                pg->quit_confirm_open = 0;
+                reset_pause_button_states(pg);
+            } else if (widget_button_handle(&pg->btn_confirm_quit, msg)) {
+                sound_play(SND_CLICK);
+                pg->pause_menu_open = 0;
+                pg->quit_confirm_open = 0;
+                reset_pause_button_states(pg);
+                page_game_stop(pg, app);
+                return GAME_ACT_BACK_MENU;
+            }
+            return GAME_ACT_NONE;
+        }
+
+        if (widget_button_handle(&pg->btn_pause_resume, msg)) {
+            sound_play(SND_CLICK);
+            pg->pause_menu_open = 0;
+            reset_pause_button_states(pg);
+        } else if (widget_button_handle(&pg->btn_pause_settings, msg)) {
+            sound_play(SND_CLICK);
+            reset_pause_button_states(pg);
+            return GAME_ACT_OPEN_SETTINGS;
+        } else if (widget_button_handle(&pg->btn_pause_quit, msg)) {
+            sound_play(SND_CLICK);
+            pg->quit_confirm_open = 1;
+            reset_pause_button_states(pg);
+        }
+        return GAME_ACT_NONE;
+    }
+
+    /* 游戏内按 M 快速静音/恢复 */
     if (msg->message == WM_KEYDOWN && (msg->vkcode == 'M' || msg->vkcode == 'm')) {
         toggle_mute(pg, app);
         return GAME_ACT_NONE;
     }
-    if (widget_button_handle(&pg->btn_sound, msg)) {
-        toggle_mute(pg, app);
-        return GAME_ACT_NONE;
-    }
-
-    if (widget_button_handle(&pg->btn_leave, msg)) {
+    if (widget_button_handle(&pg->btn_pause, msg)) {
         sound_play(SND_CLICK);
-        page_game_stop(pg, app);
-        return GAME_ACT_BACK_MENU;
+        open_pause_menu(pg);
+        return GAME_ACT_NONE;
     }
 
     widget_avatar_handle(&pg->avatar_left, msg);
     widget_avatar_handle(&pg->avatar_right, msg);
     widget_avatar_handle(&pg->avatar_self, msg);
-    hover_rect_handle(&pg->room_info_hover, &pg->gs.room_info_rect, 1, msg);
     hover_rect_handle(&pg->banner_hover, &pg->gs.center_banner_rect, 1, msg);
 
     if (pg->deal_anim.active) {
@@ -1500,6 +1631,109 @@ static void fill_avatar_for_seat(WidgetAvatar* av, const PageGame* pg, DdzClient
     }
 }
 
+static void draw_pause_overlay(const PageGame* pg, const AppState* app,
+                               int phase, int landlord, int base, int mult)
+{
+    UiRect pr;
+    UiRect title_r;
+    UiRect ir;
+    UiRect info_hdr;
+    UiRect info_body;
+    const wchar_t* status_str;
+    wchar_t mode_str[96];
+    wchar_t wip[64];
+    const wchar_t* ll_str;
+    wchar_t info_buf[256];
+
+    if (!pg || !app) return;
+
+    ui_draw_dim_overlay(155);
+
+    pr = pg->pause_panel_rect;
+    ui_draw_panel_box(&pr, UI_COL_PANEL, UI_COL_BORDER, 16);
+
+    title_r = ui_rect_make(pr.x + 24, pr.y + 18, pr.w - 48, 36);
+    ui_draw_text_rect(&title_r, L"暂停菜单", UI_COL_ACCENT, 26, 1,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    setlinecolor(UI_COL_BORDER);
+    setlinestyle(PS_SOLID, 1);
+    line(pr.x + 28, pr.y + 64, pr.x + pr.w - 28, pr.y + 64);
+
+    widget_button_draw(&pg->btn_pause_resume);
+    widget_button_draw(&pg->btn_pause_settings);
+    widget_button_draw(&pg->btn_pause_quit);
+
+    setlinecolor(UI_COL_BORDER);
+    setlinestyle(PS_SOLID, 1);
+    line(pr.x + 28, pr.y + 264, pr.x + pr.w - 28, pr.y + 264);
+
+    /* Match info at the bottom of the pause menu */
+    ir = pg->pause_info_rect;
+    ui_draw_panel_box(&ir, UI_COL_PANEL_ALT, UI_COL_BORDER, 10);
+    info_hdr = ui_rect_make(ir.x + 14, ir.y + 8, ir.w - 28, 22);
+    info_body = ui_rect_make(ir.x + 14, ir.y + 34, ir.w - 28, ir.h - 42);
+    ui_draw_text_rect(&info_hdr, L"对局信息", UI_COL_ACCENT, 15, 1,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    if (pg->disconnected) {
+        status_str = L"连接已断开";
+    } else if (pg->round_over) {
+        status_str = L"本局已结束";
+    } else if (phase == DDZ_PHASE_WAITING) {
+        status_str = L"等待准备";
+    } else if (phase == DDZ_PHASE_BIDDING) {
+        status_str = L"叫地主阶段";
+    } else if (phase == DDZ_PHASE_PLAYING) {
+        status_str = L"出牌阶段";
+    } else {
+        status_str = L"对局中";
+    }
+
+    if (app->is_hosting_lan) {
+        ui_utf8_to_wide(pg->host_ip_display, wip, 64);
+        swprintf(mode_str, 96, L"局域网房主 (%ls:%d)",
+                 wip[0] ? wip : L"127.0.0.1", app->server_port);
+    } else if (app->local_server != NULL) {
+        wcsncpy(mode_str, L"单人双AI", 95);
+        mode_str[95] = L'\0';
+    } else {
+        ui_utf8_to_wide(pg->host_ip_display, wip, 64);
+        swprintf(mode_str, 96, L"局域网联机 (%ls:%d)",
+                 wip[0] ? wip : L"127.0.0.1", app->server_port);
+    }
+
+    if (landlord >= 0 && landlord < DDZ_NUM_SEATS) {
+        ll_str = (pg->seat_names[landlord][0] != L'\0')
+               ? pg->seat_names[landlord]
+               : L"座位玩家";
+    } else {
+        ll_str = L"待定";
+    }
+
+    swprintf(info_buf, 256,
+             L"底分: %d    倍数: x%d    状态: %ls\n模式: %ls\n当前地主: %ls",
+             base, mult, status_str, mode_str, ll_str);
+    ui_draw_text_rect(&info_body, info_buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
+
+    if (pg->quit_confirm_open) {
+        UiRect qr = pg->confirm_panel_rect;
+        UiRect qt = ui_rect_make(qr.x + 24, qr.y + 18, qr.w - 48, 32);
+        UiRect qm = ui_rect_make(qr.x + 28, qr.y + 62, qr.w - 56, 62);
+        const wchar_t* qmsg = app->is_hosting_lan
+                            ? L"确定要退出当前对局并返回主菜单吗？\n你是房主，退出后本地房间将会关闭。"
+                            : L"确定要退出当前对局并返回主菜单吗？\n当前对局进度将不会保留。";
+
+        ui_draw_dim_overlay(115);
+        ui_draw_panel_box(&qr, UI_COL_PANEL, UI_COL_DANGER, 14);
+        ui_draw_text_rect(&qt, L"确认退出游戏", UI_COL_DANGER, 22, 1,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&qm, qmsg, UI_COL_TEXT, 15, 0, DT_CENTER | DT_VCENTER);
+        widget_button_draw(&pg->btn_confirm_cancel);
+        widget_button_draw(&pg->btn_confirm_quit);
+    }
+}
+
 void page_game_draw(const PageGame* pg, const AppState* app)
 {
     DdzClient* cli;
@@ -1539,12 +1773,8 @@ void page_game_draw(const PageGame* pg, const AppState* app)
 
     game_scaffold_draw_table(&pg->gs);
 
-    /* Top-left leave button */
-    widget_button_draw(&pg->btn_leave);
-
-    /* Top-left sound toggle (mirrors the settings page mute state) */
-    sync_sound_button((PageGame*)pg, app);
-    widget_button_draw(&pg->btn_sound);
+    /* Top-left pause button */
+    widget_button_draw(&pg->btn_pause);
 
     /* Top-center 3 landlord cards (always shown once landlord is decided) */
     {
@@ -1567,26 +1797,6 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         }
         ui_draw_text_rect(&lbl_r, pg->has_landlord_cards ? L"地主底牌 (明牌)" : L"地主底牌",
                           UI_COL_ACCENT, 13, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-
-    /* Top-right room info */
-    {
-        wchar_t ibuf[160];
-        wchar_t wip[64];
-        UiRect ir = pg->gs.room_info_rect;
-        draw_glow_panel_box(&ir, RGB(18, 44, 32), RGB(62, 108, 82), 10, &pg->room_info_hover);
-        if (app->is_hosting_lan) {
-            ui_utf8_to_wide(pg->host_ip_display, wip, 64);
-            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n局域网房主: %ls:%d",
-                     base, mult, wip[0] ? wip : L"127.0.0.1", app->server_port);
-        } else {
-            swprintf(ibuf, 160, L"底分: %d   倍数: x%d\n对局模式: %ls",
-                     base, mult, app->local_server ? L"单人双AI" : L"局域网联机");
-        }
-        {
-            UiRect tr = ui_rect_make(ir.x + 12, ir.y + 8, ir.w - 24, ir.h - 16);
-            ui_draw_text_rect(&tr, ibuf, UI_COL_TEXT, 15, 0, DT_RIGHT | DT_VCENTER);
-        }
     }
 
     /* Center status banner */
@@ -1691,5 +1901,10 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         ui_draw_panel_box(&tr, RGB(46, 28, 32), UI_COL_ACCENT, 10);
         ui_draw_text_rect(&tr, pg->toast_msg, RGB(255, 240, 210), 16, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Pause menu modal & quit confirmation overlay */
+    if (pg->pause_menu_open) {
+        draw_pause_overlay(pg, app, phase, landlord, base, mult);
     }
 }

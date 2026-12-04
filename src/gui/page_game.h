@@ -11,8 +11,9 @@
 #include "widgets/widget_glow.h"
 
 typedef enum {
-    GAME_ACT_NONE      = 0,
-    GAME_ACT_BACK_MENU = 1
+    GAME_ACT_NONE          = 0,
+    GAME_ACT_BACK_MENU     = 1,
+    GAME_ACT_OPEN_SETTINGS = 2
 } GameAction;
 
 typedef enum {
@@ -48,13 +49,23 @@ typedef struct {
     WidgetAvatar avatar_right;
     WidgetAvatar avatar_self;
     WidgetTimer  timer;
-    WidgetHoverState room_info_hover;
     WidgetHoverState banner_hover;
     WidgetHoverState pass_hover[DDZ_NUM_SEATS];
 
-    WidgetButton btn_leave;
+    WidgetButton btn_pause;
     WidgetButton btn_sort;
-    WidgetButton btn_sound;
+
+    /* Pause menu & quit confirmation modal */
+    int          pause_menu_open;
+    int          quit_confirm_open;
+    UiRect       pause_panel_rect;
+    UiRect       pause_info_rect;
+    WidgetButton btn_pause_resume;
+    WidgetButton btn_pause_settings;
+    WidgetButton btn_pause_quit;
+    UiRect       confirm_panel_rect;
+    WidgetButton btn_confirm_cancel;
+    WidgetButton btn_confirm_quit;
 
     /* Waiting / Over buttons */
     WidgetButton btn_ready;
@@ -116,6 +127,7 @@ int        page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, i
 int        page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
 JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap);
 void       page_game_stop(PageGame* pg, AppState* app);
+void       page_game_on_return_from_settings(PageGame* pg);
 
 void       page_game_update(PageGame* pg, AppState* app);
 GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg);

@@ -16,7 +16,8 @@ enum {
     ID_SET_SCREEN     = 206,
     ID_SET_MONITOR    = 207,
     ID_SET_RESOLUTION = 208,
-    ID_SET_BACK       = 209
+    ID_SET_BACK_MENU  = 209,
+    ID_SET_BACK_GAME  = 210
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -372,7 +373,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     refresh_monitor_dropdown(ps, app);
     widget_dropdown_init(&ps->dd_resolution, zero, L"渲染分辨率",
                          res_opts, UI_RESOLUTION_COUNT, app->settings.resolution_idx);
-    widget_button_init(&ps->btn_back, zero, L"返回主菜单", 0);
+    widget_button_init(&ps->btn_back_menu, zero, L"返回主菜单", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&ps->btn_back_game, zero, L"返回游戏", WIDGET_BTN_STYLE_PRIMARY);
 
     menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 44, 6);
     menu_scaffold_add_slider(&ps->sc, ID_SET_SFX, &ps->sld_sfx, 44, 6);
@@ -382,9 +384,33 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 50, 12);
-    menu_scaffold_add_button(&ps->sc, ID_SET_BACK, &ps->btn_back, 42, 0);
 
-    page_settings_layout(ps, app->win_w, app->win_h);
+    page_settings_set_return_page(ps, PAGE_MENU, app->win_w, app->win_h);
+}
+
+void page_settings_set_return_page(PageSettings* ps, PageId return_page,
+                                   int win_w, int win_h)
+{
+    if (!ps) return;
+    menu_scaffold_remove_item(&ps->sc, ID_SET_BACK_MENU);
+    menu_scaffold_remove_item(&ps->sc, ID_SET_BACK_GAME);
+    ps->btn_back_menu.pressed = 0;
+    widget_hover_reset(&ps->btn_back_menu.hover);
+    ps->btn_back_game.pressed = 0;
+    widget_hover_reset(&ps->btn_back_game.hover);
+    menu_scaffold_collapse_dropdowns(&ps->sc);
+
+    ps->return_page = return_page;
+    if (return_page == PAGE_GAME) {
+        wcsncpy(ps->sc.subtitle, L"对局进行中 · 设置即时生效", 95);
+        ps->sc.subtitle[95] = L'\0';
+        menu_scaffold_add_button(&ps->sc, ID_SET_BACK_GAME, &ps->btn_back_game, 42, 0);
+    } else {
+        wcsncpy(ps->sc.subtitle, L"音频、动画、显示器与画面设置", 95);
+        ps->sc.subtitle[95] = L'\0';
+        menu_scaffold_add_button(&ps->sc, ID_SET_BACK_MENU, &ps->btn_back_menu, 42, 0);
+    }
+    page_settings_layout(ps, win_w, win_h);
 }
 
 void page_settings_sync(PageSettings* ps, const AppState* app)
@@ -399,12 +425,33 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->dd_fps_limit.expanded = 0;
     ps->dd_fps_limit.hover_idx = -1;
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
+    ps->dd_screen_mode.expanded = 0;
+    ps->dd_screen_mode.hover_idx = -1;
     refresh_monitor_dropdown(ps, app);
     ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
+    ps->dd_resolution.expanded = 0;
+    ps->dd_resolution.hover_idx = -1;
     ps->sld_music.dragging = 0;
     ps->sld_sfx.dragging = 0;
+    ps->btn_back_menu.pressed = 0;
+    widget_hover_reset(&ps->btn_back_menu.hover);
+    ps->btn_back_game.pressed = 0;
+    widget_hover_reset(&ps->btn_back_game.hover);
     ps->sfx_preview_dirty = 0;
     ps->settings_dirty = 0;
+}
+
+static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
+                                            SettingsAction act)
+{
+    if (ps->settings_dirty) {
+        settings_store_save(&app->settings);
+        ps->settings_dirty = 0;
+    }
+    ps->sfx_preview_dirty = 0;
+    sound_play(SND_CLICK);
+    menu_scaffold_collapse_dropdowns(&ps->sc);
+    return act;
 }
 
 void page_settings_layout(PageSettings* ps, int win_w, int win_h)
@@ -419,6 +466,18 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
     int id = 0;
 
     if (!ps || !app || !msg) return SETTINGS_ACT_NONE;
+    if (msg->message == WM_KEYDOWN && msg->vkcode == VK_ESCAPE) {
+        if (ps->dd_fps_limit.expanded || ps->dd_screen_mode.expanded ||
+            ps->dd_monitor.expanded || ps->dd_resolution.expanded) {
+            menu_scaffold_collapse_dropdowns(&ps->sc);
+            return SETTINGS_ACT_NONE;
+        }
+        return leave_settings_action(ps, app,
+                                     (ps->return_page == PAGE_GAME)
+                                         ? SETTINGS_ACT_BACK_GAME
+                                         : SETTINGS_ACT_BACK);
+    }
+
     ctx.app = app;
     ctx.ps = ps;
     menu_scaffold_set_right(&ps->sc, settings_right_draw, NULL, &ctx);
@@ -508,15 +567,10 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             refresh_monitor_dropdown(ps, app);
             return SETTINGS_ACT_RESIZED;
         }
-        case ID_SET_BACK:
-            if (ps->settings_dirty) {
-                settings_store_save(&app->settings);
-                ps->settings_dirty = 0;
-            }
-            ps->sfx_preview_dirty = 0;
-            sound_play(SND_CLICK);
-            menu_scaffold_collapse_dropdowns(&ps->sc);
-            return SETTINGS_ACT_BACK;
+        case ID_SET_BACK_MENU:
+            return leave_settings_action(ps, app, SETTINGS_ACT_BACK);
+        case ID_SET_BACK_GAME:
+            return leave_settings_action(ps, app, SETTINGS_ACT_BACK_GAME);
         default:
             break;
         }

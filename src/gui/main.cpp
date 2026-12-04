@@ -63,6 +63,8 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
             }
         } else if (act == MENU_ACT_GO_SETTINGS) {
             page_settings_sync(&ctx->settings, &ctx->app);
+            page_settings_set_return_page(&ctx->settings, PAGE_MENU,
+                                          ctx->app.win_w, ctx->app.win_h);
             ctx->app.current_page = PAGE_SETTINGS;
         } else if (act == MENU_ACT_GO_CREDITS) {
             ctx->app.current_page = PAGE_CREDITS;
@@ -76,6 +78,9 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
         SettingsAction act = page_settings_handle(&ctx->settings, &ctx->app, msg);
         if (act == SETTINGS_ACT_BACK) {
             ctx->app.current_page = PAGE_MENU;
+        } else if (act == SETTINGS_ACT_BACK_GAME) {
+            page_game_on_return_from_settings(&ctx->game);
+            ctx->app.current_page = PAGE_GAME;
         } else if (act == SETTINGS_ACT_RESIZED) {
             relayout_all_pages(ctx);
         }
@@ -88,11 +93,18 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
         }
         break;
 
-    case PAGE_GAME:
-        if (page_game_handle(&ctx->game, &ctx->app, msg) == GAME_ACT_BACK_MENU) {
+    case PAGE_GAME: {
+        GameAction act = page_game_handle(&ctx->game, &ctx->app, msg);
+        if (act == GAME_ACT_BACK_MENU) {
             ctx->app.current_page = PAGE_MENU;
+        } else if (act == GAME_ACT_OPEN_SETTINGS) {
+            page_settings_sync(&ctx->settings, &ctx->app);
+            page_settings_set_return_page(&ctx->settings, PAGE_GAME,
+                                          ctx->app.win_w, ctx->app.win_h);
+            ctx->app.current_page = PAGE_SETTINGS;
         }
         break;
+    }
     }
 }
 
@@ -170,7 +182,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                     page_menu_set_error(&ctx.menu, err);
                 }
             }
-        } else if (ctx.app.current_page == PAGE_GAME) {
+        } else if (ctx.app.current_page == PAGE_GAME ||
+                   (ctx.app.current_page == PAGE_SETTINGS &&
+                    ctx.settings.return_page == PAGE_GAME &&
+                    ctx.app.client != NULL)) {
             page_game_update(&ctx.game, &ctx.app);
         }
 

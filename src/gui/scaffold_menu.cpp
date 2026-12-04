@@ -75,6 +75,22 @@ int menu_scaffold_add_dropdown(MenuScaffold* sc, int id, WidgetDropdown* d, int 
     return add_item(sc, id, WIDGET_DROPDOWN, d, height, gap);
 }
 
+int menu_scaffold_remove_item(MenuScaffold* sc, int id)
+{
+    int i, j;
+    if (!sc) return 0;
+    for (i = 0; i < sc->item_count; ++i) {
+        if (sc->items[i].id == id) {
+            for (j = i + 1; j < sc->item_count; ++j) {
+                sc->items[j - 1] = sc->items[j];
+            }
+            sc->item_count--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void menu_scaffold_layout(MenuScaffold* sc, int win_w, int win_h)
 {
     int margin = 24;

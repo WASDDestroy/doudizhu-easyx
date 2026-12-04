@@ -14,6 +14,12 @@ void widget_button_init(WidgetButton* b, UiRect rect, const wchar_t* label, int 
     widget_button_set_label(b, label);
 }
 
+void widget_button_set_style(WidgetButton* b, int style)
+{
+    if (!b) return;
+    b->primary = style;
+}
+
 void widget_button_set_label(WidgetButton* b, const wchar_t* label)
 {
     if (!b) return;
@@ -82,6 +88,11 @@ void widget_button_draw(const WidgetButton* b)
         if (!b->enabled) {
             fill = UI_COL_BTN_DISABLED;
             text_col = RGB(112, 122, 138);
+        } else if (b->primary == WIDGET_BTN_STYLE_DANGER) {
+            if (b->pressed) fill = UI_COL_DANGER_PRESS;
+            else if (b->hover.hovered) fill = UI_COL_DANGER_HOVER;
+            else fill = UI_COL_DANGER_BTN;
+            text_col = UI_COL_TEXT;
         } else if (b->primary) {
             if (b->pressed) fill = UI_COL_PRIMARY_PRESS;
             else if (b->hover.hovered) fill = UI_COL_PRIMARY_HOVER;
@@ -125,6 +136,10 @@ void widget_button_draw(const WidgetButton* b)
         if (!b->enabled) {
             fill = UI_COL_BTN_DISABLED;
             text_col = RGB(112, 122, 138);
+        } else if (b->primary == WIDGET_BTN_STYLE_DANGER) {
+            fill = b->pressed ? UI_COL_DANGER_PRESS
+                              : widget_color_lerp(UI_COL_DANGER_BTN, UI_COL_DANGER_HOVER, hover_t);
+            text_col = UI_COL_TEXT;
         } else if (b->primary) {
             fill = b->pressed ? UI_COL_PRIMARY_PRESS
                               : widget_color_lerp(UI_COL_PRIMARY_BTN, UI_COL_PRIMARY_HOVER, hover_t);
@@ -137,7 +152,9 @@ void widget_button_draw(const WidgetButton* b)
 
         if (b->enabled && b->hover.has_hover_pos && hover_t > 0.001f) {
             float peak = b->pressed ? WIDGET_GLOW_ALPHA_PRESSED
-                                    : (b->primary ? WIDGET_GLOW_ALPHA_PRIMARY : WIDGET_GLOW_ALPHA_DEFAULT);
+                                    : ((b->primary != WIDGET_BTN_STYLE_NEUTRAL)
+                                           ? WIDGET_GLOW_ALPHA_PRIMARY
+                                           : WIDGET_GLOW_ALPHA_DEFAULT);
             glow_alpha = peak * hover_t;
         } else {
             glow_alpha = 0.0f;

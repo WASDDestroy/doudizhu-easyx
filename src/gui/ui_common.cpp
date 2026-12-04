@@ -147,6 +147,40 @@ void ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radi
     }
 }
 
+void ui_draw_dim_overlay(int alpha)
+{
+    DWORD* buf;
+    int w;
+    int h;
+    int total;
+    int inv;
+    int i;
+
+    if (alpha <= 0) return;
+    if (alpha > 255) alpha = 255;
+
+    buf = GetImageBuffer(GetWorkingImage());
+    w = getwidth();
+    h = getheight();
+    if (!buf || w <= 0 || h <= 0) return;
+
+    GdiFlush();
+
+    inv = 256 - alpha;
+    total = w * h;
+    for (i = 0; i < total; ++i) {
+        DWORD p = buf[i];
+        int sr = (int)((p >> 16) & 0xFF);
+        int sg = (int)((p >> 8) & 0xFF);
+        int sb = (int)(p & 0xFF);
+        int rr = (sr * inv + 8 * alpha) >> 8;
+        int gg = (sg * inv + 12 * alpha) >> 8;
+        int bl = (sb * inv + 20 * alpha) >> 8;
+        buf[i] = (p & 0xFF000000UL) |
+                 ((DWORD)rr << 16) | ((DWORD)gg << 8) | (DWORD)bl;
+    }
+}
+
 int ui_resolution_count(void)
 {
     return UI_RESOLUTION_COUNT;

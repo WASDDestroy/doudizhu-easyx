@@ -9,9 +9,10 @@
 #include "widgets/widget_button.h"
 
 typedef enum {
-    SETTINGS_ACT_NONE    = 0,
-    SETTINGS_ACT_BACK    = 1,
-    SETTINGS_ACT_RESIZED = 2
+    SETTINGS_ACT_NONE      = 0,
+    SETTINGS_ACT_BACK      = 1,
+    SETTINGS_ACT_BACK_GAME = 2,
+    SETTINGS_ACT_RESIZED   = 3
 } SettingsAction;
 
 typedef struct {
@@ -24,7 +25,9 @@ typedef struct {
     WidgetDropdown     dd_screen_mode;
     WidgetDropdown     dd_monitor;
     WidgetDropdown     dd_resolution;
-    WidgetButton       btn_back;
+    WidgetButton       btn_back_menu;
+    WidgetButton       btn_back_game;
+    PageId             return_page;
     DisplayMonitorList monitors;
     DWORD              last_sfx_preview_ms;
     int                sfx_preview_dirty;
@@ -33,6 +36,8 @@ typedef struct {
 
 void           page_settings_init(PageSettings* ps, AppState* app);
 void           page_settings_sync(PageSettings* ps, const AppState* app);
+void           page_settings_set_return_page(PageSettings* ps, PageId return_page,
+                                             int win_w, int win_h);
 void           page_settings_layout(PageSettings* ps, int win_w, int win_h);
 SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMessage* msg);
 void           page_settings_draw(const PageSettings* ps, const AppState* app);

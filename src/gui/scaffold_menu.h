@@ -43,6 +43,7 @@ int  menu_scaffold_add_slider(MenuScaffold* sc, int id, WidgetSlider* s, int hei
 int  menu_scaffold_add_checkbox(MenuScaffold* sc, int id, WidgetCheckbox* c, int height, int gap);
 int  menu_scaffold_add_textview(MenuScaffold* sc, int id, WidgetTextView* tv, int height, int gap);
 int  menu_scaffold_add_dropdown(MenuScaffold* sc, int id, WidgetDropdown* d, int height, int gap);
+int  menu_scaffold_remove_item(MenuScaffold* sc, int id);
 
 void menu_scaffold_layout(MenuScaffold* sc, int win_w, int win_h);
 void menu_scaffold_collapse_dropdowns(MenuScaffold* sc);

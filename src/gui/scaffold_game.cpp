@@ -14,10 +14,8 @@ void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
     cx = win_w / 2;
 
     gs->top_bar = ui_rect_make(0, 0, win_w, 98);
-    gs->btn_leave_rect = ui_rect_make(18, 16, 114, 38);
-    gs->sound_btn_rect = ui_rect_make(18, 62, 114, 32);
+    gs->btn_pause_rect = ui_rect_make(18, 16, 114, 38);
     gs->landlord_cards_rect = ui_rect_make(cx - 110, 8, 220, 86);
-    gs->room_info_rect = ui_rect_make(win_w - 320, 12, 302, 74);
 
     gs->left_avatar_rect = ui_rect_make(18, win_h / 2 - 145, 138, 182);
     gs->right_avatar_rect = ui_rect_make(win_w - 156, win_h / 2 - 145, 138, 182);
