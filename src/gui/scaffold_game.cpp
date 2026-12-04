@@ -40,7 +40,7 @@ void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
 
 void game_scaffold_draw_table(const GameScaffold* gs)
 {
-    UiRect rim_r, felt_r, line_r, mark_r;
+    UiRect rim_r, felt_r, line_r;
 
     if (!gs) return;
 
@@ -59,9 +59,4 @@ void game_scaffold_draw_table(const GameScaffold* gs)
     setlinecolor(UI_COL_TABLE_LINE);
     setlinestyle(PS_SOLID, 1);
     roundrect(line_r.x, line_r.y, line_r.x + line_r.w, line_r.y + line_r.h, 18, 18);
-
-    /* Subtle table center emblem */
-    mark_r = ui_rect_make(gs->win_w / 2 - 140, gs->win_h / 2 - 70, 280, 60);
-    ui_draw_text_rect(&mark_r, L"斗 地 主 牌 桌", RGB(32, 108, 72), 30, 1,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
