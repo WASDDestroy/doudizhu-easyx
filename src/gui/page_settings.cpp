@@ -119,6 +119,7 @@ static void refresh_monitor_dropdown(PageSettings* ps, const AppState* app)
     ps->dd_monitor.selected = sel;
     ps->dd_monitor.expanded = 0;
     ps->dd_monitor.hover_idx = -1;
+    ps->dd_monitor.scroll_offset = 0;
 }
 
 static void draw_multi_monitor_schematic(const UiRect* area_r,
@@ -251,6 +252,7 @@ static void settings_right_draw(const UiRect* r, void* user)
         int sm = app->settings.screen_mode;
         int ae = app->settings.anim_enabled ? 1 : 0;
         int fps_idx = clamp_range(app->settings.fps_limit_idx, 0, UI_FPS_LIMIT_COUNT - 1);
+        int res_idx = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
         int target_hz = ui_frame_get_target_hz();
         int mon_count = 1;
         int active_idx = 0;
@@ -291,7 +293,7 @@ static void settings_right_draw(const UiRect* r, void* user)
         swprintf(buf, 448,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"目标显示器: %ls (共 %d 台)\n"
-                 L"渲染分辨率: %d x %d (%ls)\n"
+                 L"渲染分辨率: %d x %d (%ls · %ls)\n"
                  L"窗口输出尺寸: %d x %d%ls\n"
                  L"帧率上限: %ls\n"
                  L"界面动画开关: %ls",
@@ -299,6 +301,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                  mon_text,
                  mon_count,
                  rs.render_w, rs.render_h,
+                 ui_resolution_aspect(res_idx),
                  rs.scaled ? L"离屏缩放" : L"1:1 原生",
                  rs.display_w, rs.display_h,
                  (rs.scaled && (rs.viewport_x > 0 || rs.viewport_y > 0)) ? L" (等比黑边)" : L"",
@@ -424,13 +427,16 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->dd_fps_limit.selected = clamp_range(app->settings.fps_limit_idx, 0, UI_FPS_LIMIT_COUNT - 1);
     ps->dd_fps_limit.expanded = 0;
     ps->dd_fps_limit.hover_idx = -1;
+    ps->dd_fps_limit.scroll_offset = 0;
     ps->dd_screen_mode.selected = clamp_range(app->settings.screen_mode, 0, 2);
     ps->dd_screen_mode.expanded = 0;
     ps->dd_screen_mode.hover_idx = -1;
+    ps->dd_screen_mode.scroll_offset = 0;
     refresh_monitor_dropdown(ps, app);
     ps->dd_resolution.selected = clamp_range(app->settings.resolution_idx, 0, UI_RESOLUTION_COUNT - 1);
     ps->dd_resolution.expanded = 0;
     ps->dd_resolution.hover_idx = -1;
+    ps->dd_resolution.scroll_offset = 0;
     ps->sld_music.dragging = 0;
     ps->sld_sfx.dragging = 0;
     ps->btn_back_menu.pressed = 0;

@@ -3,6 +3,33 @@
 #include <stdio.h>
 #include <string.h>
 
+static const DisplayResolutionPreset k_display_res_presets[DISPLAY_RESOLUTION_COUNT] = {
+    { 1280,  720, L"16:9",  L"1280 x 720 (16:9 默认)" },
+    { 1366,  768, L"16:9",  L"1366 x 768 (16:9)" },
+    { 1600,  900, L"16:9",  L"1600 x 900 (16:9)" },
+    { 1920, 1080, L"16:9",  L"1920 x 1080 (16:9)" },
+    { 2560, 1440, L"16:9",  L"2560 x 1440 (16:9)" },
+    { 1024,  640, L"16:10", L"1024 x 640 (16:10)" },
+    { 1280,  800, L"16:10", L"1280 x 800 (16:10)" },
+    { 1440,  900, L"16:10", L"1440 x 900 (16:10)" },
+    { 1680, 1050, L"16:10", L"1680 x 1050 (16:10)" },
+    { 1920, 1200, L"16:10", L"1920 x 1200 (16:10)" },
+    { 2560, 1600, L"16:10", L"2560 x 1600 (16:10)" },
+    { 1080,  720, L"3:2",   L"1080 x 720 (3:2)" },
+    { 1440,  960, L"3:2",   L"1440 x 960 (3:2)" },
+    { 1920, 1280, L"3:2",   L"1920 x 1280 (3:2)" },
+    { 2160, 1440, L"3:2",   L"2160 x 1440 (3:2)" },
+    { 1024,  768, L"4:3",   L"1024 x 768 (4:3)" },
+    { 1280,  960, L"4:3",   L"1280 x 960 (4:3)" },
+    { 1440, 1080, L"4:3",   L"1440 x 1080 (4:3)" },
+    { 1280, 1024, L"5:4",   L"1280 x 1024 (5:4)" },
+    { 1720,  720, L"21:9",  L"1720 x 720 (21:9)" },
+    { 2560, 1080, L"21:9",  L"2560 x 1080 (21:9)" },
+    { 3440, 1440, L"21:9",  L"3440 x 1440 (21:9)" },
+    { 2560,  720, L"32:9",  L"2560 x 720 (32:9)" },
+    { 3840, 1080, L"32:9",  L"3840 x 1080 (32:9)" }
+};
+
 static void wide_to_utf8_buf(const wchar_t* src, char* dst, int cap)
 {
     int n;
@@ -353,4 +380,28 @@ void display_monitor_calc_placement(const DisplayMonitorInfo* mon,
         out->win_w = mon_w;
         out->win_h = mon_h;
     }
+}
+
+int display_resolution_count(void)
+{
+    return DISPLAY_RESOLUTION_COUNT;
+}
+
+void display_resolution_get(int idx, int* out_w, int* out_h)
+{
+    if (idx < 0 || idx >= DISPLAY_RESOLUTION_COUNT) idx = 0;
+    if (out_w) *out_w = k_display_res_presets[idx].w;
+    if (out_h) *out_h = k_display_res_presets[idx].h;
+}
+
+const wchar_t* display_resolution_label(int idx)
+{
+    if (idx < 0 || idx >= DISPLAY_RESOLUTION_COUNT) idx = 0;
+    return k_display_res_presets[idx].label;
+}
+
+const wchar_t* display_resolution_aspect(int idx)
+{
+    if (idx < 0 || idx >= DISPLAY_RESOLUTION_COUNT) idx = 0;
+    return k_display_res_presets[idx].aspect;
 }

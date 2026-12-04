@@ -4,7 +4,8 @@
 #include "widget_glow.h"
 #include "widget_types.h"
 
-#define WIDGET_DROPDOWN_MAX_OPTS 16
+#define WIDGET_DROPDOWN_MAX_OPTS    32
+#define WIDGET_DROPDOWN_MAX_VISIBLE 10
 
 typedef struct {
     UiRect           rect;
@@ -14,6 +15,7 @@ typedef struct {
     int              selected;
     int              expanded;
     int              hover_idx;
+    int              scroll_offset;
     int              enabled;
     WidgetHoverState hover;
     WidgetHoverState item_hover[WIDGET_DROPDOWN_MAX_OPTS];

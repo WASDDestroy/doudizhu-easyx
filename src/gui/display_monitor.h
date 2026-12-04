@@ -7,9 +7,17 @@
 #include <stdint.h>
 #include <wchar.h>
 
-#define DISPLAY_MAX_MONITORS    8
-#define DISPLAY_DEVICE_NAME_CAP 64
-#define DISPLAY_LABEL_CAP       96
+#define DISPLAY_MAX_MONITORS     8
+#define DISPLAY_DEVICE_NAME_CAP  64
+#define DISPLAY_LABEL_CAP        96
+#define DISPLAY_RESOLUTION_COUNT 24
+
+typedef struct {
+    int            w;
+    int            h;
+    const wchar_t* aspect;
+    const wchar_t* label;
+} DisplayResolutionPreset;
 
 typedef struct {
     int left;
@@ -64,5 +72,10 @@ void display_monitor_calc_placement(const DisplayMonitorInfo* mon,
                                     int render_w, int render_h,
                                     int frame_w, int frame_h,
                                     DisplayWindowPlacement* out);
+
+int            display_resolution_count(void);
+void           display_resolution_get(int idx, int* out_w, int* out_h);
+const wchar_t* display_resolution_label(int idx);
+const wchar_t* display_resolution_aspect(int idx);
 
 #endif /* DDZ_GUI_DISPLAY_MONITOR_H */

@@ -4,19 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    int            w;
-    int            h;
-    const wchar_t* label;
-} UiResolutionPreset;
-
-static const UiResolutionPreset k_res_presets[UI_RESOLUTION_COUNT] = {
-    { 1280, 720,  L"1280 x 720 (默认)" },
-    { 1600, 900,  L"1600 x 900" },
-    { 1920, 1080, L"1920 x 1080" },
-    { 1024, 640,  L"1024 x 640" }
-};
-
 static const wchar_t* k_fps_labels[UI_FPS_LIMIT_COUNT] = {
     L"30 FPS",
     L"60 FPS",
@@ -183,20 +170,22 @@ void ui_draw_dim_overlay(int alpha)
 
 int ui_resolution_count(void)
 {
-    return UI_RESOLUTION_COUNT;
+    return display_resolution_count();
 }
 
 void ui_resolution_get(int idx, int* out_w, int* out_h)
 {
-    if (idx < 0 || idx >= UI_RESOLUTION_COUNT) idx = 0;
-    if (out_w) *out_w = k_res_presets[idx].w;
-    if (out_h) *out_h = k_res_presets[idx].h;
+    display_resolution_get(idx, out_w, out_h);
 }
 
 const wchar_t* ui_resolution_label(int idx)
 {
-    if (idx < 0 || idx >= UI_RESOLUTION_COUNT) idx = 0;
-    return k_res_presets[idx].label;
+    return display_resolution_label(idx);
+}
+
+const wchar_t* ui_resolution_aspect(int idx)
+{
+    return display_resolution_aspect(idx);
 }
 
 static void fit_aspect_rect(int src_w, int src_h, int dst_w, int dst_h,

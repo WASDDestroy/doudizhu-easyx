@@ -10,7 +10,7 @@ typedef struct {
     int  anim_enabled;    /* 0 or 1 */
     int  fps_limit_idx;   /* 0=30, 1=60 (default), 2=120, 3=144, 4=follow monitor */
     int  screen_mode;     /* UiScreenMode: 0..2 */
-    int  resolution_idx;  /* 0..3 (UiResolutionPreset index) */
+    int  resolution_idx;  /* 0..(DISPLAY_RESOLUTION_COUNT-1) (DisplayResolutionPreset index) */
     int  monitor_idx;     /* -1 = auto (follow current window), 0..7 = explicit monitor */
     char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
 } AppSettings;

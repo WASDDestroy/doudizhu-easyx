@@ -24,7 +24,7 @@ enum UiScreenMode {
     UI_SCREEN_FULLSCREEN = 2
 };
 
-#define UI_RESOLUTION_COUNT 4
+#define UI_RESOLUTION_COUNT DISPLAY_RESOLUTION_COUNT
 
 /* FPS limit presets */
 enum UiFpsLimit {
@@ -113,6 +113,7 @@ void   ui_draw_dim_overlay(int alpha);
 int            ui_resolution_count(void);
 void           ui_resolution_get(int idx, int* out_w, int* out_h);
 const wchar_t* ui_resolution_label(int idx);
+const wchar_t* ui_resolution_aspect(int idx);
 
 void           ui_apply_screen_mode(int mode, int render_w, int render_h,
                                     int monitor_idx, const char* monitor_device,

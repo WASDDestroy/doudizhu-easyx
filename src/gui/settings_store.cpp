@@ -1,6 +1,6 @@
 #include "settings_store.h"
+#include "display_monitor.h"
 
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -161,7 +161,7 @@ void settings_store_sanitize(AppSettings* s)
     s->anim_enabled = s->anim_enabled ? 1 : 0;
     s->fps_limit_idx = clamp_int(s->fps_limit_idx, 0, 4);
     s->screen_mode = clamp_int(s->screen_mode, 0, 2);
-    s->resolution_idx = clamp_int(s->resolution_idx, 0, 3);
+    s->resolution_idx = clamp_int(s->resolution_idx, 0, DISPLAY_RESOLUTION_COUNT - 1);
     s->monitor_idx = clamp_int(s->monitor_idx, -1, 7);
     s->monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
     for (i = 0; s->monitor_device[i] != '\0'; ++i) {

@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -168,6 +169,90 @@ static void test_calc_placement(void)
           "windowed 1920x1080 downscales to fit 1920x1040 work area");
     check(p.win_x >= -1920 && p.win_y >= 0,
           "downscaled window stays within negative-X monitor work area");
+
+    /* Different aspect ratio monitors (16:10, 3:2, 4:3, 21:9) */
+    {
+        DisplayMonitorInfo m1610, m32, m43, m219;
+        make_monitor(&m1610, 1, 0, 0, 1920, 1200, 48, "\\\\.\\DISP1610");
+        make_monitor(&m32,   1, 0, 0, 2160, 1440, 48, "\\\\.\\DISP32");
+        make_monitor(&m43,   1, 0, 0, 1024,  768, 40, "\\\\.\\DISP43");
+        make_monitor(&m219,  1, 0, 0, 3440, 1440, 48, "\\\\.\\DISP219");
+
+        display_monitor_calc_placement(&m1610, 1, 1440, 900, 16, 39, &p);
+        check(p.client_w == 1440 && p.client_h == 900,
+              "windowed 1440x900 fits natively on 1920x1200 (16:10) monitor");
+
+        display_monitor_calc_placement(&m32, 0, 2160, 1440, 16, 39, &p);
+        check(p.win_w == 2160 && p.win_h == 1440 && p.client_w == 2160 && p.client_h == 1440,
+              "fullscreen 2160x1440 matches 3:2 monitor natively");
+
+        display_monitor_calc_placement(&m43, 1, 1024, 768, 16, 39, &p);
+        check(p.client_w <= 1024 - 16 && p.client_h <= 728 - 39 &&
+              p.client_w * 3 >= p.client_h * 4 - 4 &&
+              p.client_w * 3 <= p.client_h * 4 + 4,
+              "windowed 1024x768 downscales keeping 4:3 aspect ratio on 1024x768 work area");
+
+        display_monitor_calc_placement(&m219, 1, 2560, 1080, 16, 39, &p);
+        check(p.client_w == 2560 && p.client_h == 1080,
+              "windowed 2560x1080 fits natively on 3440x1440 (21:9) monitor");
+    }
+}
+
+static void test_resolution_presets(void)
+{
+    int count = display_resolution_count();
+    int w = 0, h = 0;
+    int i, j;
+    const wchar_t* expected_aspects[7] = {
+        L"16:9", L"16:10", L"3:2", L"4:3", L"5:4", L"21:9", L"32:9"
+    };
+    int seen_aspect[7];
+
+    memset(seen_aspect, 0, sizeof(seen_aspect));
+    check(count == DISPLAY_RESOLUTION_COUNT && count >= 20,
+          "resolution preset count matches DISPLAY_RESOLUTION_COUNT and >= 20");
+
+    display_resolution_get(0, &w, &h);
+    check(w == 1280 && h == 720, "preset 0 preserves default 1280x720");
+    check(wcscmp(display_resolution_aspect(0), L"16:9") == 0,
+          "preset 0 aspect is 16:9");
+
+    for (i = 0; i < count; ++i) {
+        int wi = 0, hi = 0;
+        const wchar_t* lbl = display_resolution_label(i);
+        const wchar_t* asp = display_resolution_aspect(i);
+        display_resolution_get(i, &wi, &hi);
+        check(wi >= 1024 && hi >= 640, "preset dimensions >= 1024x640");
+        check(lbl != NULL && lbl[0] != L'\0', "preset label non-empty");
+        check(asp != NULL && asp[0] != L'\0', "preset aspect non-empty");
+
+        for (j = i + 1; j < count; ++j) {
+            int wj = 0, hj = 0;
+            display_resolution_get(j, &wj, &hj);
+            check(!(wi == wj && hi == hj), "no duplicate (w, h) resolution presets");
+        }
+        for (j = 0; j < 7; ++j) {
+            if (asp && wcscmp(asp, expected_aspects[j]) == 0) {
+                seen_aspect[j] = 1;
+            }
+        }
+    }
+
+    for (j = 0; j < 7; ++j) {
+        check(seen_aspect[j] == 1, "expected aspect ratio category is represented");
+    }
+
+    /* Out-of-range indices fall back to preset 0 (1280x720) */
+    display_resolution_get(-1, &w, &h);
+    check(w == 1280 && h == 720, "negative resolution index falls back to 1280x720");
+    display_resolution_get(DISPLAY_RESOLUTION_COUNT, &w, &h);
+    check(w == 1280 && h == 720, "upper-bound resolution index falls back to 1280x720");
+    display_resolution_get(999, &w, &h);
+    check(w == 1280 && h == 720, "large resolution index falls back to 1280x720");
+    check(wcscmp(display_resolution_label(-1), display_resolution_label(0)) == 0,
+          "negative index label falls back to preset 0");
+    check(wcscmp(display_resolution_aspect(999), display_resolution_aspect(0)) == 0,
+          "large index aspect falls back to preset 0");
 }
 
 static void test_settings_roundtrip(void)
@@ -185,7 +270,7 @@ static void test_settings_roundtrip(void)
 
     s1.fps_limit_idx = 4;
     s1.screen_mode = 1;
-    s1.resolution_idx = 2;
+    s1.resolution_idx = DISPLAY_RESOLUTION_COUNT - 1;
     s1.monitor_idx = 1;
     strncpy(s1.monitor_device, "\\\\.\\DISPLAY2", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
     s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
@@ -196,8 +281,8 @@ static void test_settings_roundtrip(void)
           "load settings with monitor preference");
     check(s2.fps_limit_idx == 4,
           "fps_limit_idx round-trip");
-    check(s2.screen_mode == 1 && s2.resolution_idx == 2,
-          "screen_mode and resolution_idx round-trip");
+    check(s2.screen_mode == 1 && s2.resolution_idx == DISPLAY_RESOLUTION_COUNT - 1,
+          "screen_mode and max resolution_idx round-trip");
     check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
           "monitor_idx and monitor_device round-trip");
 
@@ -236,6 +321,15 @@ static void test_settings_roundtrip(void)
     settings_store_sanitize(&s2);
     check(s2.monitor_idx == 7, "sanitize clamps high monitor_idx to 7");
 
+    s2.resolution_idx = -5;
+    settings_store_sanitize(&s2);
+    check(s2.resolution_idx == 0, "sanitize clamps negative resolution_idx to 0");
+
+    s2.resolution_idx = 999;
+    settings_store_sanitize(&s2);
+    check(s2.resolution_idx == DISPLAY_RESOLUTION_COUNT - 1,
+          "sanitize clamps high resolution_idx to DISPLAY_RESOLUTION_COUNT - 1");
+
     remove(tmp_path);
     remove(legacy_path);
 }
@@ -247,6 +341,7 @@ int main(void)
     test_sort_and_finalize();
     test_resolve_index();
     test_calc_placement();
+    test_resolution_presets();
     test_settings_roundtrip();
 
     printf("Passed: %d, Failed: %d\n", g_pass, g_fail);
