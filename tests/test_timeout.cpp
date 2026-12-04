@@ -290,6 +290,7 @@ static void test_3_humans_timeouts(void)
         if (sp[i].cli) {
             check(ddz_client_connect(sp[i].cli, "127.0.0.1", TEST_TIMEOUT_PORT_1, nicks[i]) == 0,
                   "client connects");
+            check(wait_connected(sp, i + 1, 3000) == 1, "client connected in seat order");
         }
     }
     check(wait_connected(sp, DDZ_NUM_SEATS, 3000) == 1, "all 3 connected");
@@ -473,6 +474,7 @@ static void test_invalid_cmd_does_not_reset_timer(void)
         sp[i].cli = ddz_client_new();
         if (sp[i].cli) {
             ddz_client_connect(sp[i].cli, "127.0.0.1", TEST_TIMEOUT_PORT_2, nicks[i]);
+            wait_connected(sp, i + 1, 3000);
         }
     }
     check(wait_connected(sp, DDZ_NUM_SEATS, 3000) == 1, "server 2 clients connected");
@@ -599,6 +601,7 @@ static void test_disabled_timeouts(void)
         sp[i].cli = ddz_client_new();
         if (sp[i].cli) {
             ddz_client_connect(sp[i].cli, "127.0.0.1", TEST_TIMEOUT_PORT_4, nicks[i]);
+            wait_connected(sp, i + 1, 3000);
         }
     }
     check(wait_connected(sp, DDZ_NUM_SEATS, 3000) == 1, "server 4 clients connected");

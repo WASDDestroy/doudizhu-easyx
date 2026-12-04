@@ -20,6 +20,8 @@ typedef struct {
     int      verbose;         /* 1 = 打印每条收发 */
     int      bid_timeout_ms;  /* 叫分超时毫秒；0 = 默认 20000，<0 = 禁用 */
     int      play_timeout_ms; /* 出牌超时毫秒；0 = 默认 30000，<0 = 禁用 */
+    int      res_policy;      /* 资源策略 DDZ_RES_POLICY_xxx，默认 0 (NONE) */
+    char     res_dir[DDZ_RES_PATH_MAX]; /* 服务端主题资源目录（空串 = 不提供主题资源） */
 } DdzServerConfig;
 
 typedef struct DdzServer DdzServer;

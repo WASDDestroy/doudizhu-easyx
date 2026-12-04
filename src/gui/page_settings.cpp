@@ -2,6 +2,7 @@
 #include "sound.h"
 #include "settings_store.h"
 #include "avatar_gui.h"
+#include "res_gui.h"
 #include "widget_glow.h"
 
 #include <stdio.h>
@@ -21,8 +22,10 @@ enum {
     ID_SET_UI_SCALE    = 210,
     ID_SET_AVATAR_PICK = 211,
     ID_SET_AVATAR_CLR  = 212,
-    ID_SET_BACK_MENU   = 213,
-    ID_SET_BACK_GAME   = 214
+    ID_SET_CACHE_INFO  = 213,
+    ID_SET_CACHE_CLR   = 214,
+    ID_SET_BACK_MENU   = 215,
+    ID_SET_BACK_GAME   = 216
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -105,6 +108,33 @@ static void draw_meter_bar(int x, int y, int w, int h, const wchar_t* label, int
     swprintf(vbuf, 32, muted ? L"静音" : L"%d%%", val);
     ui_draw_text_rect(&val_r, vbuf, muted ? UI_COL_DANGER : UI_COL_ACCENT,
                       15, 1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void refresh_res_cache_stats(PageSettings* ps)
+{
+    char dir[DDZ_RES_PATH_MAX];
+    uint64_t bytes = 0ULL;
+    int files = 0;
+    wchar_t sz_buf[48];
+    wchar_t line[96];
+
+    if (!ps) return;
+    dir[0] = '\0';
+    if (ddz_res_default_cache_dir(dir, (int)sizeof(dir)) > 0) {
+        ddz_res_cache_stats(dir, &bytes, &files);
+    } else {
+        ddz_res_cache_stats(NULL, &bytes, &files);
+    }
+    ps->cache_bytes = bytes;
+    ps->cache_files = files;
+
+    res_gui_format_bytes(bytes, sz_buf, 48);
+    if (files > 0) {
+        swprintf(line, 96, L"资源缓存: %d 个文件 (%ls)", files, sz_buf);
+    } else {
+        swprintf(line, 96, L"资源缓存: 空 (%ls)", sz_buf);
+    }
+    widget_textview_set_text(&ps->tv_res_cache, line);
 }
 
 static void refresh_monitor_dropdown(PageSettings* ps, const AppState* app)
@@ -351,8 +381,10 @@ static void settings_right_draw(const UiRect* r, void* user)
         wchar_t mon_text[128];
         wchar_t fps_text[64];
         wchar_t scale_pending[48];
+        wchar_t cache_sz[48];
 
         ui_render_get_state(&rs);
+        res_gui_format_bytes(ps ? ps->cache_bytes : 0ULL, cache_sz, 48);
         dpi_pct = (rs.monitor_dpi * 100 + 48) / 96;
         eff_pct = (int)(rs.ui_scale * 100.0f + 0.5f);
         if (ps && ps->ui_scale_pending_apply) {
@@ -397,8 +429,8 @@ static void settings_right_draw(const UiRect* r, void* user)
                  L"窗口输出尺寸: %d x %d%ls\n"
                  L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)%ls\n"
                  L"帧率上限: %ls\n"
-                 L"界面动画开关: %ls\n"
-                 L"对局短消息显示: %ls",
+                 L"界面动画开关: %ls   ·   对局短消息: %ls\n"
+                 L"本地资源缓存: %d 个文件 (%ls)",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  mon_text,
                  mon_count,
@@ -416,7 +448,9 @@ static void settings_right_draw(const UiRect* r, void* user)
                  scale_pending,
                  fps_text,
                  ae ? L"开启" : L"关闭",
-                 app->settings.show_quick_messages ? L"开启" : L"关闭");
+                 app->settings.show_quick_messages ? L"开启" : L"关闭",
+                 ps ? ps->cache_files : 0,
+                 cache_sz);
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
 
         /* Schematic monitor preview */
@@ -514,6 +548,10 @@ void page_settings_init(PageSettings* ps, AppState* app)
     widget_button_init(&ps->btn_avatar_pick, zero, L"选择位图头像 (256x256)", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&ps->btn_avatar_clear, zero, L"恢复默认文本头像", WIDGET_BTN_STYLE_NEUTRAL);
     ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
+    widget_textview_init(&ps->tv_res_cache, zero, L"资源缓存: 0 个文件 (0 B)", 14, 0,
+                         UI_COL_TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    widget_button_init(&ps->btn_res_cache_clear, zero, L"清理资源缓存", WIDGET_BTN_STYLE_NEUTRAL);
+    refresh_res_cache_stats(ps);
     widget_button_init(&ps->btn_back_menu, zero, L"返回主菜单", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&ps->btn_back_game, zero, L"返回游戏", WIDGET_BTN_STYLE_PRIMARY);
 
@@ -529,6 +567,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_slider(&ps->sc, ID_SET_UI_SCALE, &ps->sld_ui_scale, 44, 10);
     menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_PICK, &ps->btn_avatar_pick, 38, 8);
     menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_CLR, &ps->btn_avatar_clear, 38, 10);
+    menu_scaffold_add_textview(&ps->sc, ID_SET_CACHE_INFO, &ps->tv_res_cache, 24, 4);
+    menu_scaffold_add_button(&ps->sc, ID_SET_CACHE_CLR, &ps->btn_res_cache_clear, 38, 10);
 
     page_settings_set_return_page(ps, PAGE_MENU, app->win_w, app->win_h);
 }
@@ -593,6 +633,7 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->ui_scale_pending_apply = 0;
     ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
     ps->avatar_status[0] = L'\0';
+    refresh_res_cache_stats(ps);
 }
 
 static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
@@ -772,6 +813,18 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
                 ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
             }
             break;
+        case ID_SET_CACHE_CLR: {
+            char dir[DDZ_RES_PATH_MAX];
+            sound_play(SND_CLICK);
+            dir[0] = '\0';
+            if (ddz_res_default_cache_dir(dir, (int)sizeof(dir)) > 0) {
+                ddz_res_cache_clear(dir);
+            } else {
+                ddz_res_cache_clear(NULL);
+            }
+            refresh_res_cache_stats(ps);
+            break;
+        }
         case ID_SET_BACK_MENU:
             return leave_settings_action(ps, app, SETTINGS_ACT_BACK);
         case ID_SET_BACK_GAME:

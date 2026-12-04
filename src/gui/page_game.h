@@ -125,6 +125,7 @@ typedef struct {
     int          seat_occupied[DDZ_NUM_SEATS];
     int          seat_avatar_synced[DDZ_NUM_SEATS];
     wchar_t      seat_names[DDZ_NUM_SEATS][DDZ_NICK_LEN];
+    wchar_t      seat_user_ids[DDZ_NUM_SEATS][DDZ_USER_ID_LEN];
     int          seat_action[DDZ_NUM_SEATS]; /* 0=none, 1=played, 2=passed, 3=bid */
     int          seat_played[DDZ_NUM_SEATS][DDZ_MAX_HAND];
     int          seat_played_n[DDZ_NUM_SEATS];
@@ -146,6 +147,14 @@ typedef struct {
     int          rematch_order[DDZ_NUM_SEATS];
     int          rematch_order_n;
     char         host_ip_display[64];
+
+    /* Protocol v2 session resources & optional-policy warning banner */
+    int          res_applied;
+    int          res_warning_active;
+    int          res_warning_count;
+    wchar_t      res_warning_msg[256];
+    UiRect       res_warning_rect;
+    WidgetButton btn_res_warning_close;
 } PageGame;
 
 void       page_game_init(PageGame* pg, int win_w, int win_h);

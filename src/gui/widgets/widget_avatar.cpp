@@ -31,6 +31,18 @@ void widget_avatar_init(WidgetAvatar* a, UiRect rect, int is_self, int avatar_se
     widget_hover_reset(&a->hover);
     wcsncpy(a->name, L"等待入座", 63);
     a->name[63] = L'\0';
+    a->user_id[0] = L'\0';
+}
+
+void widget_avatar_set_user_id(WidgetAvatar* a, const wchar_t* uid)
+{
+    if (!a) return;
+    if (!uid || uid[0] == L'\0' || wcscmp(uid, L"-") == 0) {
+        a->user_id[0] = L'\0';
+        return;
+    }
+    wcsncpy(a->user_id, uid, DDZ_USER_ID_LEN - 1);
+    a->user_id[DDZ_USER_ID_LEN - 1] = L'\0';
 }
 
 void widget_avatar_handle(WidgetAvatar* a, const ExMessage* msg)
@@ -55,7 +67,9 @@ void widget_avatar_draw(const WidgetAvatar* a)
     UiRect box;
     UiRect pic_r;
     UiRect name_r;
+    UiRect uid_r;
     UiRect role_r;
+    int has_uid;
     COLORREF border_col;
     COLORREF fill_col;
     wchar_t initial[2];
@@ -145,18 +159,42 @@ void widget_avatar_draw(const WidgetAvatar* a)
         }
     }
 
+    has_uid = (a->occupied && a->user_id[0] != L'\0' && wcscmp(a->user_id, L"-") != 0) ? 1 : 0;
+
     if (a->is_self) {
         int pad10 = ui_dp(10);
-        name_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(12),
-                              box.w - pic_r.w - ui_dp(30), ui_dp(24));
-        role_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(40),
-                              box.w - pic_r.w - ui_dp(30), ui_dp(22));
+        int text_w = box.w - pic_r.w - ui_dp(30);
+        if (has_uid) {
+            name_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(10),
+                                  text_w, ui_dp(22));
+            uid_r  = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(33),
+                                  text_w, ui_dp(16));
+            role_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(52),
+                                  text_w, ui_dp(22));
+        } else {
+            name_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(12),
+                                  text_w, ui_dp(24));
+            uid_r  = ui_rect_make(0, 0, 0, 0);
+            role_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(40),
+                                  text_w, ui_dp(22));
+        }
     } else {
         int pad6 = ui_dp(6);
-        name_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + pad6,
-                              box.w - pad6 * 2, ui_dp(22));
-        role_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + ui_dp(30),
-                              box.w - pad6 * 2, ui_dp(22));
+        int text_w = box.w - pad6 * 2;
+        if (has_uid) {
+            name_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + ui_dp(4),
+                                  text_w, ui_dp(20));
+            uid_r  = ui_rect_make(box.x + pad6, name_r.y + name_r.h,
+                                  text_w, ui_dp(15));
+            role_r = ui_rect_make(box.x + pad6, uid_r.y + uid_r.h + ui_dp(2),
+                                  text_w, ui_dp(20));
+        } else {
+            name_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + pad6,
+                                  text_w, ui_dp(22));
+            uid_r  = ui_rect_make(0, 0, 0, 0);
+            role_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + ui_dp(30),
+                                  text_w, ui_dp(22));
+        }
     }
 
     ui_draw_text_rect(&name_r,
@@ -164,6 +202,14 @@ void widget_avatar_draw(const WidgetAvatar* a)
                       a->occupied ? UI_COL_TEXT : UI_COL_TEXT_MUTED,
                       16, 1,
                       (a->is_self ? DT_LEFT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    if (has_uid) {
+        wchar_t uid_buf[DDZ_USER_ID_LEN + 8];
+        swprintf(uid_buf, DDZ_USER_ID_LEN + 8, L"ID:%ls", a->user_id);
+        ui_draw_text_rect(&uid_r, uid_buf, UI_COL_TEXT_MUTED,
+                          a->is_self ? 12 : 11, 0,
+                          (a->is_self ? DT_LEFT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
 
     if (a->occupied) {
         const wchar_t* rtxt = L"已就座";

@@ -15,4 +15,8 @@ void widget_card_draw(int card_id, int x, int y, int w, int h, int vis_state);
 void widget_card_draw_ex(int card_id, int x, int y, int w, int h, int vis_state,
                          int glow_x, int glow_y, float glow_alpha);
 
+int  widget_card_set_back_image(const wchar_t* wpath);
+int  widget_card_set_face_image(int card_id, const wchar_t* wpath);
+void widget_card_clear_custom_images(void);
+
 #endif /* DDZ_WIDGETS_CARD_H */

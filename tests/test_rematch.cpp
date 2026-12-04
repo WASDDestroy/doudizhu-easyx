@@ -277,6 +277,7 @@ int main(void)
         if (cs[i].cli) {
             check(ddz_client_connect(cs[i].cli, "127.0.0.1", TEST_REMATCH_PORT, nicks[i]) == 0,
                   "client connects");
+            check(wait_all_connected(cs, i + 1, 3000) == 1, "client connected in seat order");
         }
     }
     check(wait_all_connected(cs, DDZ_NUM_SEATS, 3000) == 1, "all 3 clients connected");

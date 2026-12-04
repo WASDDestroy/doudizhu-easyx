@@ -10,24 +10,37 @@
  *  改动本文件前先改文档。
  * ========================================================================== */
 
-#define DDZ_PROTOCOL_VERSION   1
+#define DDZ_PROTOCOL_VERSION   2
 #define DDZ_DEFAULT_PORT       9527
 
 #define DDZ_NUM_SEATS          3       /* 固定 3 人一桌 */
 #define DDZ_MAX_HAND           20      /* 地主最多 17+3 张 */
-#define DDZ_LINE_MAX           512     /* 单行协议上限（不含 \n） */
+#define DDZ_LINE_MAX           512     /* 控制行协议上限（不含 \n） */
+#define DDZ_RES_LINE_MAX       4096    /* 资源数据分片行上限（不含 \n） */
+#define DDZ_RES_CHUNK_B64_LEN  3600    /* 单片资源 BASE64 上限（整行 <= DDZ_RES_LINE_MAX） */
 #define DDZ_NICK_LEN           32
+#define DDZ_USER_ID_LEN        32
 #define DDZ_TEXT_LEN           64
 
 #define DDZ_BID_TIMEOUT_SEC    20      /* 叫分倒计时默认秒数 */
 #define DDZ_PLAY_TIMEOUT_SEC   30      /* 出牌倒计时默认秒数 */
+
+/* ----------------------------------------------------------- 资源下载与上限 */
+#define DDZ_RES_KEY_LEN           64
+#define DDZ_RES_TYPE_LEN          16
+#define DDZ_RES_SHA256_HEX_LEN    64
+#define DDZ_RES_MAX_ITEMS         128
+#define DDZ_RES_MAX_FILE_BYTES    (16 * 1024 * 1024)
+#define DDZ_RES_MAX_TOTAL_BYTES   (64 * 1024 * 1024)
+#define DDZ_RES_MAX_RETRIES       3
+#define DDZ_RES_STALL_TIMEOUT_MS  15000
+#define DDZ_RES_PATH_MAX          512
 
 /* ------------------------------------------------------------- 头像 */
 #define DDZ_AVATAR_SIZE           256
 #define DDZ_AVATAR_BMP_BYTES      196662  /* 54 + 256 * 256 * 3 */
 #define DDZ_AVATAR_MAX_RAW_BYTES  262208  /* covers 24/32-bit 256x256 BMP */
 #define DDZ_AVATAR_MAX_B64_LEN    349616  /* ceil(DDZ_AVATAR_MAX_RAW_BYTES / 3) * 4 */
-#define DDZ_AVATAR_CHUNK_B64_LEN  440     /* keeps every AVATAR_DATA line <= DDZ_LINE_MAX */
 #define DDZ_AVATAR_NONE_MAGIC     "DDZ_DEFAULT_AVATAR"
 #define DDZ_AVATAR_NONE_MAGIC_LEN 18
 
@@ -94,6 +107,24 @@ typedef enum {
     DDZ_MSG_SCOPE_FARMERS = 1
 } DdzMsgScope;
 
+/* ------------------------------------------------------------ 资源下载枚举 */
+typedef enum {
+    DDZ_RES_POLICY_NONE     = 0,
+    DDZ_RES_POLICY_OPTIONAL = 1,
+    DDZ_RES_POLICY_REQUIRED = 2
+} DdzResPolicy;
+
+typedef enum {
+    DDZ_RES_SCOPE_THEME   = 0,
+    DDZ_RES_SCOPE_DYNAMIC = 1
+} DdzResScope;
+
+typedef enum {
+    DDZ_RES_ACK_OK      = 0,
+    DDZ_RES_ACK_PARTIAL = 1,
+    DDZ_RES_ACK_SKIP    = 2
+} DdzResAckStatus;
+
 /* ------------------------------------------------------------ 错误码 */
 #define DDZ_OK                    0
 
@@ -105,6 +136,10 @@ typedef enum {
 #define DDZ_ERR_ROOM_FULL         1010
 #define DDZ_ERR_BAD_SEAT          1011
 #define DDZ_ERR_ALREADY_JOINED    1012
+#define DDZ_ERR_RES_REQUIRED      1013
+#define DDZ_ERR_RES_NOT_FOUND     1014
+#define DDZ_ERR_RES_INVALID       1015
+#define DDZ_ERR_RES_TOO_LARGE     1016
 #define DDZ_ERR_BAD_COMBO         2001
 #define DDZ_ERR_CARD_NOT_OWNED    2002
 #define DDZ_ERR_CANNOT_BEAT       2003

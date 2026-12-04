@@ -4,13 +4,15 @@
  *  这个文件是**纯 C**（用 gcc -std=c99 编译），用来说明接口对只有 C 基础的
  *  队友是友好的：没有 class、没有 template、没有 lambda。
  *
- *  行为：连上服务器 → 自动 READY → 叫分/出牌交给 ddz_bot_decide
- *  用法：ddz_console.exe [--host 127.0.0.1] [--port 9527] [--nick alice] [--rounds 1]
+ *  行为：连上服务器 → 资源协商 → 自动 READY → 叫分/出牌交给 ddz_bot_decide
+ *  用法：ddz_console.exe [--host 127.0.0.1] [--port 9527] [--nick alice] [--uid U001] [--rounds 1]
  * ========================================================================== */
+#include <winsock2.h>
+#include <windows.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
 
 #include "ddz_client.h"
 #include "ddz_rules.h"
@@ -164,12 +166,52 @@ static void handle(const DdzEvent* e, int* rounds_done, int want_rounds)
         break;
 
     case DDZ_EV_MSG: {
-        const char* txt = ddz_messages_text(e->value);
+        char msg_buf[DDZ_MSG_TEXT_CAP];
+        int len = ddz_client_msg_text(g_cli, e->value, msg_buf, (int)sizeof(msg_buf));
         printf("[msg] seat %d (%s) #%d: %s\n",
                e->seat,
                (e->scope == DDZ_MSG_SCOPE_FARMERS) ? "FARMERS" : "GLOBAL",
                e->value,
-               txt ? txt : "(unknown)");
+               (len > 0) ? msg_buf : "(unknown)");
+        break;
+    }
+
+    case DDZ_EV_RES_PROGRESS: {
+        DdzResProgress prog;
+        if (ddz_client_res_progress(g_cli, &prog) == 0) {
+            if (prog.cur_key[0] != '\0') {
+                printf("[res] stage=%d items=%d/%d bytes=%llu/%llu key=%s retry=%d\n",
+                       prog.stage, prog.done_items, prog.total_items,
+                       (unsigned long long)prog.done_bytes,
+                       (unsigned long long)prog.total_bytes,
+                       prog.cur_key, prog.retry_count);
+            } else {
+                printf("[res] stage=%d policy=%d items=%d/%d\n",
+                       prog.stage, prog.policy, prog.done_items, prog.total_items);
+            }
+        }
+        break;
+    }
+
+    case DDZ_EV_RES_WARNING: {
+        char warn_buf[128];
+        int len = ddz_client_res_warning_text(g_cli, e->value - 1,
+                                              warn_buf, (int)sizeof(warn_buf));
+        printf("[res-warn] (#%d) %s\n",
+               e->value, (len > 0) ? warn_buf : e->text);
+        break;
+    }
+
+    case DDZ_EV_RES_READY:
+        printf("[res-ready] policy=%d ack=%d ready=%d\n",
+               e->value, e->scope, ddz_client_res_count(g_cli));
+        break;
+
+    case DDZ_EV_PROFILE: {
+        char uid_buf[DDZ_USER_ID_LEN];
+        int len = ddz_client_seat_user_id(g_cli, e->seat, uid_buf, (int)sizeof(uid_buf));
+        printf("[profile] seat %d uid=%s\n",
+               e->seat, (len > 0) ? uid_buf : "-");
         break;
     }
 
@@ -182,6 +224,7 @@ int main(int argc, char** argv)
 {
     const char* host = "127.0.0.1";
     const char* nick = "botclient";
+    const char* uid = NULL;
     int port = DDZ_DEFAULT_PORT;
     int want_rounds = 1;
     int rounds_done = 0;
@@ -191,15 +234,24 @@ int main(int argc, char** argv)
         if (!strcmp(argv[i], "--host") && i + 1 < argc) host = argv[++i];
         else if (!strcmp(argv[i], "--port") && i + 1 < argc) port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--nick") && i + 1 < argc) nick = argv[++i];
+        else if (!strcmp(argv[i], "--uid") && i + 1 < argc) uid = argv[++i];
         else if (!strcmp(argv[i], "--rounds") && i + 1 < argc) want_rounds = atoi(argv[++i]);
         else {
-            printf("usage: ddz_console [--host H] [--port N] [--nick NAME] [--rounds N]\n");
+            printf("usage: ddz_console [--host H] [--port N] [--nick NAME] [--uid ID] [--rounds N]\n");
             return 2;
         }
     }
 
     g_cli = ddz_client_new();
     if (!g_cli) { printf("client_new failed\n"); return 1; }
+
+    if (uid != NULL) {
+        if (ddz_client_set_user_id(g_cli, uid) != 0) {
+            printf("invalid --uid: %s\n", uid);
+            ddz_client_free(g_cli);
+            return 2;
+        }
+    }
 
     printf("connecting to %s:%d as %s ...\n", host, port, nick);
     if (ddz_client_connect(g_cli, host, port, nick) != 0) {

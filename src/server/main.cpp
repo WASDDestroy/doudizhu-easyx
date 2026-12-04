@@ -10,19 +10,22 @@
 
 #include "ddz_protocol.h"
 #include "ddz_server.h"
+#include "res_store.h"
 
 static void print_usage(void)
 {
     printf(
         "usage: ddz_server [options]\n"
-        "  --port <n>          监听端口（默认 %d）\n"
-        "  --bots <mask>       bot 席位掩码 0..7（bit0/1/2 对应座位 0/1/2，默认 0）\n"
-        "  --first <seat>      固定首个叫分座位 0..2（默认随机）\n"
-        "  --seed <n>          洗牌种子，0 表示用时间（默认 0，固定可复现对局）\n"
-        "  --bid-timeout <s>   叫分超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
-        "  --play-timeout <s>  出牌超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
-        "  --verbose           打印每条收发\n"
-        "  -h, --help          显示本帮助\n",
+        "  --port <n>            监听端口（默认 %d）\n"
+        "  --bots <mask>         bot 席位掩码 0..7（bit0/1/2 对应座位 0/1/2，默认 0）\n"
+        "  --first <seat>        固定首个叫分座位 0..2（默认随机）\n"
+        "  --seed <n>            洗牌种子，0 表示用时间（默认 0，固定可复现对局）\n"
+        "  --bid-timeout <s>     叫分超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
+        "  --play-timeout <s>    出牌超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
+        "  --res-dir <path>      服务端主题资源目录（默认空，不提供主题资源）\n"
+        "  --res-policy <mode>   资源下载策略：none|optional|required（默认 none）\n"
+        "  --verbose             打印每条收发\n"
+        "  -h, --help            显示本帮助\n",
         DDZ_DEFAULT_PORT, DDZ_BID_TIMEOUT_SEC, DDZ_PLAY_TIMEOUT_SEC);
 }
 
@@ -30,12 +33,14 @@ int main(int argc, char** argv)
 {
     DdzServerConfig cfg;
     DdzServer*      s;
+    int             i;
 
     memset(&cfg, 0, sizeof(cfg));
     cfg.port = DDZ_DEFAULT_PORT;
     cfg.first_bidder = -1;
+    cfg.res_policy = DDZ_RES_POLICY_NONE;
 
-    for (int i = 1; i < argc; ++i) {
+    for (i = 1; i < argc; ++i) {
         const char* a = argv[i];
 
         if (strcmp(a, "--port") == 0 && i + 1 < argc) {
@@ -54,6 +59,21 @@ int main(int argc, char** argv)
             int sec = atoi(argv[++i]);
             if (sec > 3600) { printf("bad play timeout: %d\n", sec); return 2; }
             cfg.play_timeout_ms = (sec < 0) ? -1 : ((sec == 0) ? 0 : sec * 1000);
+        } else if (strcmp(a, "--res-dir") == 0 && i + 1 < argc) {
+            const char* dir = argv[++i];
+            if (strlen(dir) >= sizeof(cfg.res_dir)) {
+                printf("res dir path too long\n");
+                return 2;
+            }
+            snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", dir);
+        } else if (strcmp(a, "--res-policy") == 0 && i + 1 < argc) {
+            const char* pol = argv[++i];
+            int parsed = DDZ_RES_POLICY_NONE;
+            if (ddz_res_policy_from_str(pol, &parsed) != 0) {
+                printf("bad res policy: %s (expected none|optional|required)\n", pol);
+                return 2;
+            }
+            cfg.res_policy = parsed;
         } else if (strcmp(a, "--verbose") == 0) {
             cfg.verbose = 1;
         } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {

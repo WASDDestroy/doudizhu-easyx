@@ -5,11 +5,45 @@
 #include <stdlib.h>
 #include <string.h>
 
+static unsigned int g_user_id_seq = 0;
+
 static int clamp_int(int v, int lo, int hi)
 {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+static int is_valid_user_id(const char* id)
+{
+    int i;
+    if (!id || id[0] == '\0') return 0;
+    for (i = 0; id[i] != '\0'; ++i) {
+        unsigned char ch = (unsigned char)id[i];
+        if (i >= DDZ_SETTINGS_USER_ID_CAP - 1) return 0;
+        if (ch < 0x21u || ch > 0x7Eu) return 0;
+    }
+    return 1;
+}
+
+static void generate_user_id(char* out, int cap)
+{
+    unsigned int seed;
+    if (!out || cap <= 0) return;
+    if (cap < 10) {
+        out[0] = '\0';
+        return;
+    }
+    ++g_user_id_seq;
+    seed = (unsigned int)GetTickCount() ^
+           ((unsigned int)GetCurrentProcessId() * 2654435761u) ^
+           (g_user_id_seq * 2246822519u);
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    if (seed == 0u) seed = 0x5A5A5A5Au;
+    snprintf(out, (size_t)cap, "U%08X", seed);
+    out[cap - 1] = '\0';
 }
 
 static char* trim_inplace(char* str)
@@ -110,6 +144,14 @@ static void load_from_stream(FILE* fp, AppSettings* s)
         } else if (strcmp(key, "avatar_path") == 0) {
             strncpy(s->avatar_path, val, DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
             s->avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP - 1] = '\0';
+        } else if (strcmp(key, "user_id") == 0) {
+            strncpy(s->user_id, val, DDZ_SETTINGS_USER_ID_CAP - 1);
+            s->user_id[DDZ_SETTINGS_USER_ID_CAP - 1] = '\0';
+        } else if (strcmp(key, "res_dir") == 0) {
+            strncpy(s->res_dir, val, DDZ_SETTINGS_RES_DIR_CAP - 1);
+            s->res_dir[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
+        } else if (strcmp(key, "res_policy") == 0) {
+            s->res_policy = atoi(val);
         }
     }
     settings_store_sanitize(s);
@@ -134,7 +176,10 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "monitor_idx=%d\n"
                  "ui_scale_pct=%d\n"
                  "monitor_device=%s\n"
-                 "avatar_path=%s\n",
+                 "avatar_path=%s\n"
+                 "user_id=%s\n"
+                 "res_dir=%s\n"
+                 "res_policy=%d\n",
                  clean.music_volume,
                  clean.sfx_volume,
                  clean.muted,
@@ -146,7 +191,10 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  clean.monitor_idx,
                  clean.ui_scale_pct,
                  clean.monitor_device,
-                 clean.avatar_path);
+                 clean.avatar_path,
+                 clean.user_id,
+                 clean.res_dir,
+                 clean.res_policy);
     return (rc > 0) ? 1 : 0;
 }
 
@@ -165,6 +213,9 @@ void settings_store_defaults(AppSettings* s)
     s->ui_scale_pct = DISPLAY_UI_SCALE_DEF_PCT;
     s->monitor_device[0] = '\0';
     s->avatar_path[0] = '\0';
+    generate_user_id(s->user_id, DDZ_SETTINGS_USER_ID_CAP);
+    s->res_dir[0] = '\0';
+    s->res_policy = 0;
 }
 
 void settings_store_sanitize(AppSettings* s)
@@ -198,6 +249,18 @@ void settings_store_sanitize(AppSettings* s)
             break;
         }
     }
+    s->user_id[DDZ_SETTINGS_USER_ID_CAP - 1] = '\0';
+    if (!is_valid_user_id(s->user_id)) {
+        generate_user_id(s->user_id, DDZ_SETTINGS_USER_ID_CAP);
+    }
+    s->res_dir[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
+    for (i = 0; s->res_dir[i] != '\0'; ++i) {
+        if (s->res_dir[i] == '\r' || s->res_dir[i] == '\n') {
+            s->res_dir[i] = '\0';
+            break;
+        }
+    }
+    s->res_policy = clamp_int(s->res_policy, 0, 2);
 }
 
 int settings_store_load(AppSettings* s)

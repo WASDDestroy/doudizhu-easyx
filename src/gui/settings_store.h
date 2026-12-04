@@ -3,6 +3,8 @@
 
 #define DDZ_SETTINGS_MONITOR_DEV_CAP 64
 #define DDZ_SETTINGS_AVATAR_PATH_CAP 512
+#define DDZ_SETTINGS_USER_ID_CAP     32
+#define DDZ_SETTINGS_RES_DIR_CAP     512
 
 typedef struct {
     int  music_volume;    /* 0..100 */
@@ -17,6 +19,9 @@ typedef struct {
     int  ui_scale_pct;    /* 75..150, step 5 (default 100) */
     char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
     char avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP];
+    char user_id[DDZ_SETTINGS_USER_ID_CAP];
+    char res_dir[DDZ_SETTINGS_RES_DIR_CAP];
+    int  res_policy;      /* 0=NONE, 1=OPTIONAL, 2=REQUIRED */
 } AppSettings;
 
 void settings_store_defaults(AppSettings* s);

@@ -1,7 +1,10 @@
 #include "page_menu.h"
 #include "widgets/widget_card.h"
 #include "avatar_gui.h"
+#include "res_gui.h"
+#include "res_store.h"
 #include "settings_store.h"
+#include "sound.h"
 #include "tcp.h"
 
 #include <stdio.h>
@@ -29,9 +32,15 @@ static IMAGE g_hero_img;
 static void refresh_nick_label(PageMenu* pm, const AppState* app)
 {
     wchar_t wnick[DDZ_NICK_LEN];
-    wchar_t line[96];
+    wchar_t wuid[DDZ_SETTINGS_USER_ID_CAP];
+    wchar_t line[128];
     ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
-    swprintf(line, 96, L"当前玩家昵称: %ls", wnick[0] ? wnick : L"玩家");
+    ui_utf8_to_wide(app->settings.user_id, wuid, DDZ_SETTINGS_USER_ID_CAP);
+    if (wuid[0] != L'\0') {
+        swprintf(line, 128, L"玩家: %ls (%ls)", wnick[0] ? wnick : L"玩家", wuid);
+    } else {
+        swprintf(line, 128, L"当前玩家昵称: %ls", wnick[0] ? wnick : L"玩家");
+    }
     widget_textview_set_text(&pm->tv_nick, line);
 }
 
@@ -40,6 +49,9 @@ static void refresh_lan_labels(PageMenu* pm, const AppState* app)
     wchar_t wbuf[64];
     swprintf(wbuf, 64, L"补位机器人: %d 个", app->lan.host_bot_count);
     widget_button_set_label(&pm->btn_bot_cycle, wbuf);
+    swprintf(wbuf, 64, L"资源策略: %ls", res_gui_policy_label_zh(app->settings.res_policy));
+    widget_button_set_label(&pm->btn_res_policy, wbuf);
+    pm->has_res_dir = (app->settings.res_dir[0] != '\0') ? 1 : 0;
 }
 
 static void sync_join_controls(PageMenu* pm)
@@ -49,10 +61,14 @@ static void sync_join_controls(PageMenu* pm)
     lock = pm->join_pending ? 1 : 0;
 
     pm->btn_edit_nick.enabled = !lock;
+    pm->btn_edit_uid.enabled = !lock;
     pm->btn_pick_avatar.enabled = !lock;
     pm->btn_clear_avatar.enabled = (!lock && avatar_gui_has_local_custom()) ? 1 : 0;
     pm->btn_bot_cycle.enabled = !lock;
     pm->btn_host_port.enabled = !lock;
+    pm->btn_res_policy.enabled = !lock;
+    pm->btn_res_dir_pick.enabled = !lock;
+    pm->btn_res_dir_clear.enabled = (!lock && pm->has_res_dir) ? 1 : 0;
     pm->btn_host_start.enabled = !lock;
     pm->btn_join_ip.enabled = !lock;
     pm->btn_join_port.enabled = !lock;
@@ -87,7 +103,6 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
     int card_h = r->h - ui_dp(compact ? 156 : 196);
     int min_ch = ui_dp(210);
     int pad18 = ui_dp(18);
-    int btn_h = ui_dp(compact ? 36 : 40);
     int start_h = ui_dp(compact ? 40 : 46);
     int start_off = ui_dp(compact ? 48 : 60);
 
@@ -98,22 +113,28 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
                                     ui_dp(108), ui_dp(36)),
                        L"返回主视觉", 0);
     {
-        int row_y = r->y + ui_dp(compact ? 60 : 74);
-        int av_sz = ui_dp(36);
-        int clr_w = ui_dp(96);
-        int pick_w = ui_dp(106);
-        int gap8 = ui_dp(8);
+        int row_y = r->y + ui_dp(compact ? 58 : 72);
+        int av_sz = ui_dp(compact ? 36 : 40);
+        int nick_w = ui_dp(88);
+        int uid_w = ui_dp(76);
+        int clr_w = ui_dp(84);
+        int pick_w = ui_dp(88);
+        int gap6 = ui_dp(6);
         pm->avatar_preview_rect = ui_rect_make(r->x + pad, row_y, av_sz, av_sz);
         widget_button_init(&pm->btn_edit_nick,
-                           ui_rect_make(r->x + pad + av_sz + gap8, row_y,
-                                        ui_dp(128), av_sz),
+                           ui_rect_make(r->x + pad + av_sz + gap6, row_y,
+                                        nick_w, av_sz),
                            L"修改昵称", 0);
+        widget_button_init(&pm->btn_edit_uid,
+                           ui_rect_make(pm->btn_edit_nick.rect.x + nick_w + gap6, row_y,
+                                        uid_w, av_sz),
+                           L"修改 ID", 0);
         widget_button_init(&pm->btn_clear_avatar,
                            ui_rect_make(r->x + r->w - pad - clr_w, row_y,
                                         clr_w, av_sz),
                            L"清除头像", 0);
         widget_button_init(&pm->btn_pick_avatar,
-                           ui_rect_make(pm->btn_clear_avatar.rect.x - gap8 - pick_w, row_y,
+                           ui_rect_make(pm->btn_clear_avatar.rect.x - gap6 - pick_w, row_y,
                                         pick_w, av_sz),
                            L"选择头像", 0);
     }
@@ -121,20 +142,46 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
     /* Left card: Host room */
     {
         int lx = r->x + pad;
-        int y_bot = card_top + ui_dp(compact ? 90 : 114);
-        int y_port = card_top + ui_dp(compact ? 134 : 166);
+        int inner_w = col_w - pad18 * 2;
+        int gap8 = ui_dp(8);
+        int half_w = (inner_w - gap8) / 2;
+        int hbtn_h = ui_dp(compact ? 34 : 36);
+        int y_row1 = card_top + ui_dp(compact ? 78 : 96);
+        int y_row2 = y_row1 + hbtn_h + gap8;
+        int y_row3 = y_row2 + hbtn_h + gap8;
+        int y_dir  = y_row3 + hbtn_h + gap8;
+        int dir_h  = (card_top + card_h - start_off - ui_dp(8)) - y_dir;
+        int pick_w = (inner_w - gap8) * 66 / 100;
         wchar_t bot_lbl[64];
+        wchar_t pol_lbl[64];
+
+        if (dir_h < ui_dp(28)) dir_h = ui_dp(28);
         wcsncpy(bot_lbl, pm->btn_bot_cycle.label, 63);
         bot_lbl[63] = L'\0';
+        wcsncpy(pol_lbl, pm->btn_res_policy.label, 63);
+        pol_lbl[63] = L'\0';
+
         widget_button_init(&pm->btn_bot_cycle,
-                           ui_rect_make(lx + pad18, y_bot, col_w - pad18 * 2, btn_h),
-                           bot_lbl, 0);
+                           ui_rect_make(lx + pad18, y_row1, half_w, hbtn_h),
+                           bot_lbl[0] ? bot_lbl : L"补位机器人: 0 个", 0);
         widget_button_init(&pm->btn_host_port,
-                           ui_rect_make(lx + pad18, y_port, col_w - pad18 * 2, btn_h),
+                           ui_rect_make(lx + pad18 + half_w + gap8, y_row1,
+                                        inner_w - half_w - gap8, hbtn_h),
                            L"修改监听端口", 0);
+        widget_button_init(&pm->btn_res_policy,
+                           ui_rect_make(lx + pad18, y_row2, inner_w, hbtn_h),
+                           pol_lbl[0] ? pol_lbl : L"资源策略: 无需下载", 0);
+        widget_button_init(&pm->btn_res_dir_pick,
+                           ui_rect_make(lx + pad18, y_row3, pick_w, hbtn_h),
+                           L"选择资源目录", 0);
+        widget_button_init(&pm->btn_res_dir_clear,
+                           ui_rect_make(lx + pad18 + pick_w + gap8, y_row3,
+                                        inner_w - pick_w - gap8, hbtn_h),
+                           L"清除目录", 0);
+        pm->host_res_dir_rect = ui_rect_make(lx + pad18, y_dir, inner_w, dir_h);
         widget_button_init(&pm->btn_host_start,
                            ui_rect_make(lx + pad18, card_top + card_h - start_off,
-                                        col_w - pad18 * 2, start_h),
+                                        inner_w, start_h),
                            L"创建并进入房间", 1);
     }
 
@@ -344,14 +391,15 @@ static void draw_scan_list(const PageMenu* pm)
     for (i = 0; i < vis; ++i) {
         int idx = pm->scan_scroll + i;
         int y = lr->y + ui_dp(30) + i * step;
-        UiRect row_r, name_r, ip_r, badge_r;
+        UiRect row_r, name_r, ip_r, badge_r, pol_r;
         const DdzLanRoom* rm;
-        COLORREF fill, border, badge_col;
+        COLORREF fill, border, badge_col, pol_col;
         wchar_t wnick[DDZ_NICK_LEN];
         wchar_t wip[64];
         wchar_t line1[96];
         wchar_t line2[80];
         wchar_t badge[48];
+        const wchar_t* pol_txt;
 
         if (idx >= pm->scan_room_count) break;
         if (y + row_h > lr->y + lr->h - pad4) break;
@@ -393,22 +441,38 @@ static void draw_scan_list(const PageMenu* pm)
             badge_col = UI_COL_SUCCESS;
         }
 
+        if (rm->res_policy == DDZ_RES_POLICY_REQUIRED) {
+            pol_txt = L"[强制资源]";
+            pol_col = UI_COL_WARN;
+        } else if (rm->res_policy == DDZ_RES_POLICY_OPTIONAL) {
+            pol_txt = L"[可选资源]";
+            pol_col = RGB(110, 186, 248);
+        } else {
+            pol_txt = L"[标准]";
+            pol_col = UI_COL_TEXT_MUTED;
+        }
+
         {
-            int badge_w = ui_dp(106);
-            int right_res = ui_dp(126);
+            int badge_w = ui_dp(110);
+            int right_res = ui_dp(128);
             name_r = ui_rect_make(row_r.x + pad10, row_r.y + ui_dp(3),
                                   row_r.w - right_res, ui_dp(18));
             ip_r = ui_rect_make(row_r.x + pad10, row_r.y + ui_dp(21),
                                 row_r.w - right_res, ui_dp(16));
-            badge_r = ui_rect_make(row_r.x + row_r.w - badge_w - pad10, row_r.y + pad4,
-                                   badge_w, row_h - pad4 * 2);
+            badge_r = ui_rect_make(row_r.x + row_r.w - badge_w - pad10, row_r.y + ui_dp(3),
+                                   badge_w, ui_dp(18));
+            pol_r = ui_rect_make(row_r.x + row_r.w - badge_w - pad10, row_r.y + ui_dp(21),
+                                 badge_w, ui_dp(16));
         }
 
         ui_draw_text_rect(&name_r, line1, UI_COL_TEXT, 14, 1,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         ui_draw_text_rect(&ip_r, line2, UI_COL_TEXT_MUTED, 12, 0,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         ui_draw_text_rect(&badge_r, badge, badge_col, 13, 1,
+                          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&pol_r, pol_txt, pol_col, 11,
+                          (rm->res_policy != DDZ_RES_POLICY_NONE) ? 1 : 0,
                           DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
 }
@@ -424,29 +488,37 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     int min_ch = ui_dp(210);
     UiRect hdr_r = ui_rect_make(r->x + pad, r->y + ui_dp(compact ? 14 : 20),
                                 r->w - ui_dp(180), ui_dp(38));
-    UiRect nick_r;
+    UiRect nick_r, uid_r;
     UiRect host_card, join_card, err_r;
     wchar_t wbuf[128];
     wchar_t wip[64];
     wchar_t wnick[DDZ_NICK_LEN];
+    wchar_t wuid[DDZ_SETTINGS_USER_ID_CAP];
 
     if (card_h < min_ch) card_h = min_ch;
 
     {
-        int nx = pm->btn_edit_nick.rect.x + pm->btn_edit_nick.rect.w + ui_dp(10);
+        int nx = pm->btn_edit_uid.rect.x + pm->btn_edit_uid.rect.w + ui_dp(10);
         int nw = pm->btn_pick_avatar.rect.x - ui_dp(8) - nx;
+        int half_h = pm->btn_edit_nick.rect.h / 2;
         if (nw < ui_dp(60)) nw = ui_dp(60);
-        nick_r = ui_rect_make(nx, pm->btn_edit_nick.rect.y, nw, pm->btn_edit_nick.rect.h);
+        nick_r = ui_rect_make(nx, pm->btn_edit_nick.rect.y, nw, half_h);
+        uid_r  = ui_rect_make(nx, pm->btn_edit_nick.rect.y + half_h, nw,
+                              pm->btn_edit_nick.rect.h - half_h);
     }
 
     ui_draw_text_rect(&hdr_r, L"局域网联机大厅", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
+    ui_utf8_to_wide(app->settings.user_id, wuid, DDZ_SETTINGS_USER_ID_CAP);
     avatar_gui_draw_preview_box(AVATAR_SLOT_LOCAL, &pm->avatar_preview_rect,
                                 wnick[0] ? wnick : L"玩家", 1, UI_COL_ACCENT, 8);
     swprintf(wbuf, 128, L"昵称: %ls", wnick[0] ? wnick : L"玩家");
-    ui_draw_text_rect(&nick_r, wbuf, UI_COL_TEXT, 16, 0,
+    ui_draw_text_rect(&nick_r, wbuf, UI_COL_TEXT, 14, 1,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    swprintf(wbuf, 128, L"ID: %ls", wuid[0] ? wuid : L"-");
+    ui_draw_text_rect(&uid_r, wbuf, UI_COL_TEXT_MUTED, 12, 0,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     host_card = ui_rect_make(r->x + pad, card_top, col_w, card_h);
@@ -454,18 +526,46 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     ui_draw_panel_box(&host_card, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     ui_draw_panel_box(&join_card, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
 
-    /* Host Card text */
+    /* Host Card text & resource directory info box */
     {
-        UiRect ht = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 10 : 16),
-                                 host_card.w - pad18 * 2, ui_dp(30));
-        UiRect hi = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 42 : 52),
-                                 host_card.w - pad18 * 2, ui_dp(52));
+        UiRect ht = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 10 : 14),
+                                 host_card.w - pad18 * 2, ui_dp(28));
+        UiRect hi = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 38 : 46),
+                                 host_card.w - pad18 * 2, ui_dp(44));
         ui_draw_text_rect(&ht, L"创建局域网房间 (本机开服)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(pm->local_ip, wip, 64);
-        swprintf(wbuf, 128, L"本机局域网 IP: %ls\n监听端口: %d (房间内仍可随时机器人补位)",
+        swprintf(wbuf, 128, L"本机 IP: %ls  ·  监听端口: %d\n房间内仍可随时一键机器人补位",
                  wip[0] ? wip : L"127.0.0.1", app->lan.port);
-        ui_draw_text_rect(&hi, wbuf, UI_COL_TEXT_MUTED, 15, 0, DT_LEFT | DT_TOP);
+        ui_draw_text_rect(&hi, wbuf, UI_COL_TEXT_MUTED, 14, 0, DT_LEFT | DT_TOP);
+
+        ui_draw_panel_box(&pm->host_res_dir_rect, RGB(22, 30, 44), UI_COL_BORDER, 8);
+        {
+            int pad8 = ui_dp(8);
+            UiRect dr_lbl = ui_rect_make(pm->host_res_dir_rect.x + pad8,
+                                         pm->host_res_dir_rect.y + ui_dp(4),
+                                         pm->host_res_dir_rect.w - pad8 * 2,
+                                         ui_dp(18));
+            UiRect dr_val = ui_rect_make(pm->host_res_dir_rect.x + pad8,
+                                         pm->host_res_dir_rect.y + ui_dp(22),
+                                         pm->host_res_dir_rect.w - pad8 * 2,
+                                         pm->host_res_dir_rect.h - ui_dp(26));
+            wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
+            const wchar_t* disp = L"未选择 (使用内置默认资源)";
+            COLORREF val_col = UI_COL_TEXT_MUTED;
+            wdir[0] = L'\0';
+            if (app->settings.res_dir[0] != '\0') {
+                ui_utf8_to_wide(app->settings.res_dir, wdir, DDZ_SETTINGS_RES_DIR_CAP);
+                if (wdir[0] != L'\0') {
+                    disp = wdir;
+                    val_col = UI_COL_TEXT;
+                }
+            }
+            ui_draw_text_rect(&dr_lbl, L"房间主题资源目录:", UI_COL_ACCENT, 12, 1,
+                              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            ui_draw_text_rect(&dr_val, disp, val_col, 12, 0,
+                              DT_LEFT | DT_TOP | DT_PATH_ELLIPSIS | DT_SINGLELINE);
+        }
     }
 
     /* Join Card text */
@@ -486,10 +586,14 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     widget_button_draw(&pm->btn_lan_close);
     widget_button_draw(&pm->btn_edit_nick);
+    widget_button_draw(&pm->btn_edit_uid);
     widget_button_draw(&pm->btn_pick_avatar);
     widget_button_draw(&pm->btn_clear_avatar);
     widget_button_draw(&pm->btn_bot_cycle);
     widget_button_draw(&pm->btn_host_port);
+    widget_button_draw(&pm->btn_res_policy);
+    widget_button_draw(&pm->btn_res_dir_pick);
+    widget_button_draw(&pm->btn_res_dir_clear);
     widget_button_draw(&pm->btn_host_start);
     widget_button_draw(&pm->btn_join_ip);
     widget_button_draw(&pm->btn_join_port);
@@ -599,6 +703,30 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         refresh_nick_label(pm, app);
         return;
     }
+    if (widget_button_handle(&pm->btn_edit_uid, msg)) {
+        wchar_t wdef[DDZ_SETTINGS_USER_ID_CAP];
+        wchar_t wcur[DDZ_SETTINGS_USER_ID_CAP];
+        char cand[DDZ_SETTINGS_USER_ID_CAP];
+        ui_utf8_to_wide(app->settings.user_id, wdef, DDZ_SETTINGS_USER_ID_CAP);
+        wcscpy(wcur, wdef);
+        if (InputBox(wcur, DDZ_SETTINGS_USER_ID_CAP - 1,
+                     L"请输入玩家 ID (1~31 位 ASCII 字母/数字/._-，不含空格):",
+                     L"修改玩家 ID", wdef, 380, 0, false)) {
+            ui_wide_to_utf8(wcur, cand, DDZ_SETTINGS_USER_ID_CAP);
+            if (cand[0] != '\0' && ddz_user_id_is_valid(cand)) {
+                strncpy(app->settings.user_id, cand, DDZ_SETTINGS_USER_ID_CAP - 1);
+                app->settings.user_id[DDZ_SETTINGS_USER_ID_CAP - 1] = '\0';
+                settings_store_save(&app->settings);
+                refresh_nick_label(pm, app);
+                page_menu_set_error(pm, L"");
+            } else {
+                sound_play(SND_ERROR);
+                page_menu_set_error(pm, L"玩家 ID 非法: 仅限 1~31 位 ASCII 字母/数字/._- 且不能含空格");
+            }
+        }
+        flushmessage(EX_MOUSE | EX_KEY);
+        return;
+    }
     if (widget_button_handle(&pm->btn_pick_avatar, msg)) {
         wchar_t wpath[DDZ_SETTINGS_AVATAR_PATH_CAP];
         wchar_t err_w[96];
@@ -631,6 +759,34 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
     }
     if (widget_button_handle(&pm->btn_host_port, msg)) {
         edit_port_with_inputbox(&app->lan.port);
+        return;
+    }
+    if (widget_button_handle(&pm->btn_res_policy, msg)) {
+        sound_play(SND_CLICK);
+        app->settings.res_policy = (app->settings.res_policy + 1) % 3;
+        settings_store_save(&app->settings);
+        refresh_lan_labels(pm, app);
+        return;
+    }
+    if (widget_button_handle(&pm->btn_res_dir_pick, msg)) {
+        wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
+        sound_play(SND_CLICK);
+        if (res_gui_pick_dir_dialog(L"选择房间主题资源目录", wdir, DDZ_SETTINGS_RES_DIR_CAP)) {
+            ui_wide_to_utf8(wdir, app->settings.res_dir, DDZ_SETTINGS_RES_DIR_CAP);
+            settings_store_save(&app->settings);
+            refresh_lan_labels(pm, app);
+            sync_join_controls(pm);
+            page_menu_set_error(pm, L"");
+        }
+        return;
+    }
+    if (widget_button_handle(&pm->btn_res_dir_clear, msg)) {
+        sound_play(SND_CLICK);
+        app->settings.res_dir[0] = '\0';
+        settings_store_save(&app->settings);
+        refresh_lan_labels(pm, app);
+        sync_join_controls(pm);
+        page_menu_set_error(pm, L"");
         return;
     }
     if (widget_button_handle(&pm->btn_join_ip, msg)) {

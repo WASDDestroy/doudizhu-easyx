@@ -30,4 +30,7 @@ typedef struct {
 void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h);
 void game_scaffold_draw_table(const GameScaffold* gs);
 
+int  game_scaffold_set_bg_image(const wchar_t* wpath);
+void game_scaffold_clear_bg_image(void);
+
 #endif /* DDZ_GUI_SCAFFOLD_GAME_H */

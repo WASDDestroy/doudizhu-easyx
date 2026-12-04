@@ -20,6 +20,7 @@
  *  规范：docs/01-协议规范.md
  * ========================================================================== */
 #include "ddz_protocol.h"
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,8 +51,12 @@ enum {
     DDZ_EV_DISCONNECTED,  /* 连接已断 */
     DDZ_EV_INFO,          /* 调试信息，可忽略 */
     DDZ_EV_REMATCH_REQ,   /* seat = 发起再来一局申请的座位；text = 发起申请的用户昵称 */
-    DDZ_EV_AVATAR,        /* seat = 更新头像的座位；value = 1 自定义位图 / 0 魔数回落默认头像 */
-    DDZ_EV_MSG            /* seat = 发送座位；value = 短消息 ID；scope = DDZ_MSG_SCOPE_xxx */
+    DDZ_EV_AVATAR,        /* seat = 更新头像的座位；value = 1 自定义位图 / 0 回落默认头像 */
+    DDZ_EV_MSG,           /* seat = 发送座位；value = 短消息 ID；scope = DDZ_MSG_SCOPE_xxx */
+    DDZ_EV_RES_PROGRESS,  /* value = 当前 DdzResStage；详情查 ddz_client_res_progress() */
+    DDZ_EV_RES_WARNING,   /* value = 告警总数；text = 告警摘要（完整查 ddz_client_res_warning_text） */
+    DDZ_EV_RES_READY,     /* value = DdzResPolicy；scope = DdzResAckStatus */
+    DDZ_EV_PROFILE        /* seat = 0..2；text = user_id（完整查 ddz_client_seat_user_id） */
 };
 
 typedef struct {
@@ -121,13 +126,70 @@ int ddz_client_connected(DdzClient* c);
 int ddz_client_nick(DdzClient* c, int seat, char* out, int cap);
 
 /* --------------------------------------------------------------- 头像 */
-/* 设置本地头像（NULL 或空串表示回落到魔数 DDZ_DEFAULT_AVATAR 的 BASE64）。
-   若已连接，会立即向服务端同步并广播给其他客户端。 */
+/* 设置本地头像（NULL 或空串表示回落到默认头像）。
+   若已连接，会立即通过统一动态资源通道向服务端同步并广播给其他客户端。 */
 int ddz_client_set_avatar_b64(DdzClient* c, const char* b64);
 int ddz_client_set_avatar_bmp(DdzClient* c, const unsigned char* bmp, int bmp_len);
 int ddz_client_seat_has_avatar(DdzClient* c, int seat);
 int ddz_client_seat_avatar_b64(DdzClient* c, int seat, char* out, int cap);
 int ddz_client_seat_avatar_bmp(DdzClient* c, int seat, unsigned char* out, int cap);
+
+/* ----------------------------------------------------- 资源下载、档案与短消息 */
+typedef enum {
+    DDZ_RES_STAGE_IDLE        = 0,
+    DDZ_RES_STAGE_CONNECTING  = 1,
+    DDZ_RES_STAGE_MANIFEST    = 2,
+    DDZ_RES_STAGE_DOWNLOADING = 3,
+    DDZ_RES_STAGE_VERIFYING   = 4,
+    DDZ_RES_STAGE_DONE        = 5,
+    DDZ_RES_STAGE_FAILED      = 6
+} DdzResStage;
+
+typedef struct {
+    int      stage;                     /* DDZ_RES_STAGE_xxx */
+    int      policy;                    /* DDZ_RES_POLICY_xxx */
+    int      total_items;
+    int      done_items;
+    int      failed_items;
+    uint64_t total_bytes;
+    uint64_t done_bytes;
+    uint64_t cur_item_bytes;
+    uint64_t cur_item_done;
+    int      retry_count;
+    uint64_t speed_bps;
+    char     cur_key[DDZ_RES_KEY_LEN];
+    char     warning_text[128];
+} DdzResProgress;
+
+/* 查询当前资源下载进度。返回 0 成功，-1 参数非法。 */
+int ddz_client_res_progress(DdzClient* c, DdzResProgress* out);
+/* 返回当前房间资源策略 DDZ_RES_POLICY_xxx。 */
+int ddz_client_res_policy(DdzClient* c);
+/* 资源告警条数与按索引读取（返回写入长度，越界返回 0）。 */
+int ddz_client_res_warning_count(DdzClient* c);
+int ddz_client_res_warning_text(DdzClient* c, int idx, char* out, int cap);
+/* 按资源 key 查询本地缓存文件路径（命中返回路径长度 >0，否则返回 0）。 */
+int ddz_client_res_path(DdzClient* c, const char* key, char* out, int cap);
+/* 已就绪资源条目数与遍历（有效返回 1，越界返回 0）。 */
+int ddz_client_res_count(DdzClient* c);
+int ddz_client_res_key_at(DdzClient* c, int idx,
+                          char* key_out, int key_cap,
+                          char* path_out, int path_cap);
+/* 配置本地缓存目录（NULL/空串恢复默认目录）。返回 0 成功，-1 失败。 */
+int ddz_client_set_cache_dir(DdzClient* c, const char* dir);
+/* 设置本地玩家 user_id（NULL/空串清空）；已连接时同步上传 profile。返回 0 成功，-1 非法。 */
+int ddz_client_set_user_id(DdzClient* c, const char* uid);
+/* 查询某座位同步到的 user_id（返回长度，无或非法返回 0）。 */
+int ddz_client_seat_user_id(DdzClient* c, int seat, char* out, int cap);
+/* 查询当前房间生效的短消息目录（无主题覆盖时回落编译期默认目录）。 */
+int ddz_client_msg_count(DdzClient* c);
+int ddz_client_msg_at(DdzClient* c, int idx, int* id_out, char* text_out, int text_cap);
+int ddz_client_msg_text(DdzClient* c, int msg_id, char* out, int cap);
+
+/* 内容寻址资源缓存工具（不依赖 DdzClient 实例，dir 为 NULL/空串时使用默认缓存目录）。 */
+int ddz_res_default_cache_dir(char* out, int cap);
+int ddz_res_cache_stats(const char* dir, uint64_t* out_bytes, int* out_files);
+int ddz_res_cache_clear(const char* dir);
 
 /* --------------------------------------------------------------- 局域网扫描 */
 
@@ -144,6 +206,7 @@ typedef struct {
     int  bots;
     char host_nick[DDZ_NICK_LEN];
     int  is_local;
+    int  res_policy;
 } DdzLanRoom;
 
 typedef struct DdzLanScanner DdzLanScanner;

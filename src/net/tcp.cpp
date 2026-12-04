@@ -397,6 +397,11 @@ int net_send_pending(NetConn* c)
     return 0;
 }
 
+int net_out_pending_bytes(NetConn* c)
+{
+    return (c && !c->dead && c->out_len > 0) ? c->out_len : 0;
+}
+
 int net_has_pending(NetConn* c)
 {
     return (c && !c->dead && c->out_len > 0) ? 1 : 0;

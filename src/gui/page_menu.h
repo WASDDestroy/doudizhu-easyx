@@ -31,11 +31,17 @@ typedef struct {
     int            show_lan_panel;
     WidgetButton   btn_lan_close;
     WidgetButton   btn_edit_nick;
+    WidgetButton   btn_edit_uid;
     WidgetButton   btn_pick_avatar;
     WidgetButton   btn_clear_avatar;
     UiRect         avatar_preview_rect;
     WidgetButton   btn_bot_cycle;
     WidgetButton   btn_host_port;
+    WidgetButton   btn_res_policy;
+    WidgetButton   btn_res_dir_pick;
+    WidgetButton   btn_res_dir_clear;
+    UiRect         host_res_dir_rect;
+    int            has_res_dir;
     WidgetButton   btn_host_start;
     WidgetButton   btn_join_ip;
     WidgetButton   btn_join_port;

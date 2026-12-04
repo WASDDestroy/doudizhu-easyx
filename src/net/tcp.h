@@ -51,6 +51,7 @@ intptr_t     net_handle(NetConn*);
 int          net_recv_line(NetConn* c, char* buf, int cap);
 int          net_send_line(NetConn* c, const char* s);      /* 追加 '\n' */
 int          net_send_pending(NetConn* c);                  /* 0=发完 >0=剩 <0=错 */
+int          net_out_pending_bytes(NetConn* c);             /* 待发送字节数（0=空/失效） */
 int          net_has_pending(NetConn* c);
 int          net_has_input(NetConn* c);
 void         net_close(NetConn* c);

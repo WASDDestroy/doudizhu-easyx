@@ -1,6 +1,28 @@
 #include "scaffold_game.h"
 
+#include <stdint.h>
 #include <string.h>
+
+static IMAGE g_table_bg_img;
+static int   g_table_bg_valid = 0;
+
+int game_scaffold_set_bg_image(const wchar_t* wpath)
+{
+    IMAGE tmp;
+    if (!wpath || !*wpath) return 0;
+    if (GetFileAttributesW(wpath) == INVALID_FILE_ATTRIBUTES) return 0;
+    if (loadimage(&tmp, wpath) != 0) return 0;
+    if (tmp.getwidth() <= 0 || tmp.getheight() <= 0) return 0;
+    g_table_bg_img = tmp;
+    g_table_bg_valid = 1;
+    return 1;
+}
+
+void game_scaffold_clear_bg_image(void)
+{
+    g_table_bg_valid = 0;
+    Resize(&g_table_bg_img, 0, 0);
+}
 
 void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
 {
@@ -161,6 +183,45 @@ void game_scaffold_draw_table(const GameScaffold* gs)
     int r18;
 
     if (!gs) return;
+
+    if (g_table_bg_valid && gs->win_w > 0 && gs->win_h > 0) {
+        HDC dst_dc = GetImageHDC(GetWorkingImage());
+        HDC src_dc = GetImageHDC(&g_table_bg_img);
+        int sw = g_table_bg_img.getwidth();
+        int sh = g_table_bg_img.getheight();
+        if (dst_dc && src_dc && sw > 0 && sh > 0) {
+            int dw = gs->win_w;
+            int dh = gs->win_h;
+            int sx = 0;
+            int sy = 0;
+            int cw = sw;
+            int ch = sh;
+            int64_t lhs = (int64_t)sw * (int64_t)dh;
+            int64_t rhs = (int64_t)dw * (int64_t)sh;
+            int saved;
+
+            if (lhs > rhs) {
+                /* Source is wider than window: crop horizontally */
+                cw = (int)(((int64_t)sh * (int64_t)dw + (int64_t)(dh / 2)) / (int64_t)dh);
+                if (cw < 1) cw = 1;
+                if (cw > sw) cw = sw;
+                sx = (sw - cw) / 2;
+            } else if (lhs < rhs) {
+                /* Source is taller than window: crop vertically */
+                ch = (int)(((int64_t)sw * (int64_t)dh + (int64_t)(dw / 2)) / (int64_t)dw);
+                if (ch < 1) ch = 1;
+                if (ch > sh) ch = sh;
+                sy = (sh - ch) / 2;
+            }
+
+            saved = SaveDC(dst_dc);
+            SetStretchBltMode(dst_dc, HALFTONE);
+            SetBrushOrgEx(dst_dc, 0, 0, NULL);
+            StretchBlt(dst_dc, 0, 0, dw, dh, src_dc, sx, sy, cw, ch, SRCCOPY);
+            if (saved) RestoreDC(dst_dc, saved);
+            return;
+        }
+    }
 
     setbkcolor(UI_COL_TABLE_OUTER);
     cleardevice();

@@ -6,17 +6,19 @@
 #include "sound.h"
 #include "settings_store.h"
 #include "avatar_gui.h"
+#include "res_gui.h"
 #include "widgets/widget_glow.h"
 
 #include <stdio.h>
 #include <string.h>
 
 typedef struct {
-    AppState     app;
-    PageMenu     menu;
-    PageSettings settings;
-    PageCredits  credits;
-    PageGame     game;
+    AppState         app;
+    PageMenu         menu;
+    PageSettings     settings;
+    PageCredits      credits;
+    PageGame         game;
+    ResDownloadModal res_modal;
 } GuiContext;
 
 static void relayout_all_pages(GuiContext* ctx)
@@ -25,14 +27,25 @@ static void relayout_all_pages(GuiContext* ctx)
     page_settings_layout(&ctx->settings, ctx->app.win_w, ctx->app.win_h);
     page_credits_layout(&ctx->credits, ctx->app.win_w, ctx->app.win_h);
     page_game_layout(&ctx->game, ctx->app.win_w, ctx->app.win_h);
+    res_modal_layout(&ctx->res_modal, ctx->app.win_w, ctx->app.win_h);
 }
 
 static void handle_message(GuiContext* ctx, const ExMessage* msg)
 {
     switch (ctx->app.current_page) {
     case PAGE_MENU: {
-        MenuAction act = page_menu_handle(&ctx->menu, &ctx->app, msg);
+        MenuAction act;
         wchar_t err[128] = L"";
+        if (ctx->menu.join_pending) {
+            if (res_modal_handle(&ctx->res_modal, msg)) {
+                sound_play(SND_CLICK);
+                page_game_stop(&ctx->game, &ctx->app);
+                page_menu_set_joining(&ctx->menu, 0, 0);
+                page_menu_set_error(&ctx->menu, L"");
+            }
+            break;
+        }
+        act = page_menu_handle(&ctx->menu, &ctx->app, msg);
         if (act != MENU_ACT_NONE) {
             page_menu_stop_scan(&ctx->menu);
         }
@@ -57,6 +70,7 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
         } else if (act == MENU_ACT_JOIN_LAN) {
             if (!ctx->menu.join_pending) {
                 if (page_game_start_join(&ctx->game, &ctx->app, err, 128)) {
+                    res_modal_reset(&ctx->res_modal, ctx->app.lan.host_ip, ctx->app.lan.port);
                     page_menu_set_joining(&ctx->menu, 1, DDZ_CONNECT_TIMEOUT_MS);
                 } else {
                     page_menu_set_error(&ctx->menu, err);
@@ -169,6 +183,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     page_settings_init(&ctx.settings, &ctx.app);
     page_credits_init(&ctx.credits, ctx.app.win_w, ctx.app.win_h);
     page_game_init(&ctx.game, ctx.app.win_w, ctx.app.win_h);
+    res_modal_init(&ctx.res_modal, ctx.app.win_w, ctx.app.win_h);
 
     while (ctx.app.running) {
         HWND hwnd = GetHWnd();
@@ -201,11 +216,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                 wchar_t err[128] = L"";
                 JoinPollResult jr = page_game_poll_join(&ctx.game, &ctx.app, err, 128);
                 if (jr == JOIN_POLL_SUCCESS) {
+                    if (!ctx.game.res_applied) {
+                        res_gui_apply_from_client(ctx.app.client);
+                        ctx.game.res_applied = 1;
+                    }
                     page_menu_set_joining(&ctx.menu, 0, 0);
                     ctx.app.current_page = PAGE_GAME;
                 } else if (jr == JOIN_POLL_FAILED) {
                     page_menu_set_joining(&ctx.menu, 0, 0);
                     page_menu_set_error(&ctx.menu, err);
+                } else {
+                    res_modal_update(&ctx.res_modal, ctx.app.client);
                 }
             }
         } else if (ctx.app.current_page == PAGE_GAME ||
@@ -217,7 +238,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         ui_render_begin_frame();
         switch (ctx.app.current_page) {
-        case PAGE_MENU:     page_menu_draw(&ctx.menu, &ctx.app); break;
+        case PAGE_MENU:
+            page_menu_draw(&ctx.menu, &ctx.app);
+            if (ctx.menu.join_pending) {
+                res_modal_draw(&ctx.res_modal);
+            }
+            break;
         case PAGE_SETTINGS: page_settings_draw(&ctx.settings, &ctx.app); break;
         case PAGE_CREDITS:  page_credits_draw(&ctx.credits); break;
         case PAGE_GAME:     page_game_draw(&ctx.game, &ctx.app); break;

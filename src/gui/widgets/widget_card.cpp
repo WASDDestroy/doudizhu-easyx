@@ -6,6 +6,164 @@
 #define CARD_GLOW_RAD_MIN     54.0f
 #define CARD_GLOW_RAD_MAX     112.0f
 
+static IMAGE g_card_back_img;
+static int   g_card_back_valid = 0;
+static IMAGE g_card_face_imgs[DDZ_NUM_CARDS];
+static int   g_card_face_valid[DDZ_NUM_CARDS];
+
+static int load_card_image_file(IMAGE* dst, const wchar_t* wpath)
+{
+    IMAGE tmp;
+    if (!dst || !wpath || !*wpath) return 0;
+    if (GetFileAttributesW(wpath) == INVALID_FILE_ATTRIBUTES) return 0;
+    if (loadimage(&tmp, wpath) != 0) return 0;
+    if (tmp.getwidth() <= 0 || tmp.getheight() <= 0) return 0;
+    *dst = tmp;
+    return 1;
+}
+
+static int draw_card_image_stretched(IMAGE* img, int x, int y, int w, int h, int round_ell_px)
+{
+    HDC  dst_dc;
+    HDC  src_dc;
+    int  sw;
+    int  sh;
+    int  saved;
+    HRGN rgn = NULL;
+
+    if (!img || w <= 0 || h <= 0) return 0;
+    dst_dc = GetImageHDC(GetWorkingImage());
+    src_dc = GetImageHDC(img);
+    sw = img->getwidth();
+    sh = img->getheight();
+    if (!dst_dc || !src_dc || sw <= 0 || sh <= 0) return 0;
+
+    saved = SaveDC(dst_dc);
+    if (round_ell_px > 0) {
+        rgn = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, round_ell_px, round_ell_px);
+        if (rgn) {
+            ExtSelectClipRgn(dst_dc, rgn, RGN_AND);
+        }
+    }
+
+    SetStretchBltMode(dst_dc, HALFTONE);
+    SetBrushOrgEx(dst_dc, 0, 0, NULL);
+    StretchBlt(dst_dc, x, y, w, h, src_dc, 0, 0, sw, sh, SRCCOPY);
+
+    if (saved) RestoreDC(dst_dc, saved);
+    if (rgn) DeleteObject(rgn);
+    return 1;
+}
+
+static void darken_card_rect_pixels(int x, int y, int w, int h, int corner_r)
+{
+    DWORD* buf;
+    int    buf_w;
+    int    buf_h;
+    int    ox0, oy0, ox1, oy1;
+    int    x0, y0, x1, y1;
+    int    cr_sq;
+    int    px, py;
+
+    if (w <= 0 || h <= 0) return;
+
+    buf = GetImageBuffer(GetWorkingImage());
+    buf_w = getwidth();
+    buf_h = getheight();
+    if (!buf || buf_w <= 0 || buf_h <= 0) return;
+
+    GdiFlush();
+
+    ox0 = x;
+    oy0 = y;
+    ox1 = x + w - 1;
+    oy1 = y + h - 1;
+
+    x0 = ox0;
+    y0 = oy0;
+    x1 = ox1;
+    y1 = oy1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > buf_w - 1) x1 = buf_w - 1;
+    if (y1 > buf_h - 1) y1 = buf_h - 1;
+    if (x0 > x1 || y0 > y1) return;
+
+    if (corner_r > w / 2) corner_r = w / 2;
+    if (corner_r > h / 2) corner_r = h / 2;
+    if (corner_r < 0) corner_r = 0;
+    cr_sq = corner_r * corner_r;
+
+    for (py = y0; py <= y1; ++py) {
+        DWORD* row = buf + py * buf_w;
+        for (px = x0; px <= x1; ++px) {
+            DWORD p;
+            int sr, sg, sb;
+            int rr, gg, bl;
+
+            if (corner_r > 0) {
+                if (px < ox0 + corner_r && py < oy0 + corner_r) {
+                    int cx = (ox0 + corner_r) - px;
+                    int cy = (oy0 + corner_r) - py;
+                    if (cx * cx + cy * cy > cr_sq) continue;
+                } else if (px > ox1 - corner_r && py < oy0 + corner_r) {
+                    int cx = px - (ox1 - corner_r);
+                    int cy = (oy0 + corner_r) - py;
+                    if (cx * cx + cy * cy > cr_sq) continue;
+                } else if (px < ox0 + corner_r && py > oy1 - corner_r) {
+                    int cx = (ox0 + corner_r) - px;
+                    int cy = py - (oy1 - corner_r);
+                    if (cx * cx + cy * cy > cr_sq) continue;
+                } else if (px > ox1 - corner_r && py > oy1 - corner_r) {
+                    int cx = px - (ox1 - corner_r);
+                    int cy = py - (oy1 - corner_r);
+                    if (cx * cx + cy * cy > cr_sq) continue;
+                }
+            }
+
+            p = row[px];
+            sr = (int)((p >> 16) & 0xFF);
+            sg = (int)((p >> 8) & 0xFF);
+            sb = (int)(p & 0xFF);
+            rr = (sr * 156) >> 8;
+            gg = (sg * 162) >> 8;
+            bl = (sb * 174) >> 8;
+            row[px] = (p & 0xFF000000UL) |
+                      ((DWORD)rr << 16) | ((DWORD)gg << 8) | (DWORD)bl;
+        }
+    }
+}
+
+int widget_card_set_back_image(const wchar_t* wpath)
+{
+    if (!load_card_image_file(&g_card_back_img, wpath)) {
+        return 0;
+    }
+    g_card_back_valid = 1;
+    return 1;
+}
+
+int widget_card_set_face_image(int card_id, const wchar_t* wpath)
+{
+    if (card_id < 0 || card_id >= DDZ_NUM_CARDS) return 0;
+    if (!load_card_image_file(&g_card_face_imgs[card_id], wpath)) {
+        return 0;
+    }
+    g_card_face_valid[card_id] = 1;
+    return 1;
+}
+
+void widget_card_clear_custom_images(void)
+{
+    int i;
+    g_card_back_valid = 0;
+    Resize(&g_card_back_img, 0, 0);
+    for (i = 0; i < DDZ_NUM_CARDS; ++i) {
+        g_card_face_valid[i] = 0;
+        Resize(&g_card_face_imgs[i], 0, 0);
+    }
+}
+
 static const wchar_t* card_rank_str(int rank)
 {
     switch (rank) {
@@ -55,6 +213,15 @@ void widget_card_draw_ex(int card_id, int x, int y, int w, int h, int vis_state,
     int h_dp = ui_px_to_dp(h);
 
     if (vis_state == CARD_VIS_BACK || card_id < 0 || card_id >= DDZ_NUM_CARDS) {
+        if (g_card_back_valid && w > 0 && h > 0) {
+            int r7 = ui_dp(7);
+            if (draw_card_image_stretched(&g_card_back_img, x, y, w, h, r7)) {
+                setlinecolor(RGB(215, 224, 240));
+                setlinestyle(PS_SOLID, ui_dp_min1(1));
+                roundrect(x, y, x + w, y + h, r7, r7);
+                return;
+            }
+        }
         UiRect outer = ui_rect_make(x, y, w, h);
         int pad5 = ui_dp(5);
         ui_draw_panel_box(&outer, UI_COL_CARD_BACK_OUT, RGB(215, 224, 240), 7);
@@ -68,6 +235,50 @@ void widget_card_draw_ex(int card_id, int x, int y, int w, int h, int vis_state,
             }
         }
         return;
+    }
+
+    if (g_card_face_valid[card_id] && w > 0 && h > 0) {
+        int r8 = ui_dp(8);
+        if (vis_state == CARD_VIS_BOMB_HIGHLIGHT) {
+            int o3 = ui_dp_min1(3);
+            int o1 = ui_dp_min1(1);
+            int r10 = ui_dp(10);
+            int r9 = ui_dp(9);
+            int lw2 = ui_dp_min1(2);
+            setfillcolor(RGB(255, 46, 99));
+            setlinecolor(RGB(255, 46, 99));
+            setlinestyle(PS_SOLID, lw2);
+            fillroundrect(x - o3, y - o3, x + w + o3, y + h + o3, r10, r10);
+
+            setfillcolor(RGB(0, 210, 235));
+            setlinecolor(RGB(0, 210, 235));
+            setlinestyle(PS_SOLID, lw2);
+            roundrect(x - o1, y - o1, x + w + o1, y + h + o1, r9, r9);
+        }
+
+        if (draw_card_image_stretched(&g_card_face_imgs[card_id], x, y, w, h, r8)) {
+            if (vis_state == CARD_VIS_SELECTED_DIM) {
+                darken_card_rect_pixels(x, y, w, h, r8 / 2);
+                setlinecolor(UI_COL_CARD_DIM_BDR);
+                setlinestyle(PS_SOLID, ui_dp_min1(1));
+                roundrect(x, y, x + w, y + h, r8, r8);
+            } else if (vis_state == CARD_VIS_BOMB_HIGHLIGHT) {
+                int o3 = ui_dp_min1(3);
+                int r6 = ui_dp(6);
+                setlinecolor(RGB(255, 205, 0));
+                setlinestyle(PS_SOLID, ui_dp_min1(2));
+                roundrect(x, y, x + w, y + h, r8, r8);
+
+                setlinecolor(RGB(255, 140, 0));
+                setlinestyle(PS_SOLID, ui_dp_min1(1));
+                roundrect(x + o3, y + o3, x + w - o3, y + h - o3, r6, r6);
+            } else {
+                setlinecolor(UI_COL_CARD_BORDER);
+                setlinestyle(PS_SOLID, ui_dp_min1(1));
+                roundrect(x, y, x + w, y + h, r8, r8);
+            }
+            return;
+        }
     }
 
     if (glow_alpha < 0.0f) glow_alpha = 0.0f;

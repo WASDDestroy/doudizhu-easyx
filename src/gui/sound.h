@@ -2,6 +2,7 @@
 #define DDZ_GUI_SOUND_H
 
 #include <stdint.h>
+#include <wchar.h>
 
 /*
  * 客户端音频通道：循环背景音乐 + 牌局音效。
@@ -61,5 +62,13 @@ void sound_update(void);
 
 /* 音频是否初始化成功（资源缺失或设备不可用时为 0）。 */
 int sound_is_ready(void);
+
+/* 会话级自定义 WAV（16-bit PCM）覆盖接口。加载失败时保持既有/默认音频不变。 */
+int  sound_load_override_bgm_file(const wchar_t* wpath);
+int  sound_load_override_sfx_file(SoundId id, const wchar_t* wpath);
+void sound_clear_overrides(void);
+
+/* 将资源包 ASCII 音效名映射为 SoundId；匹配成功返回 1，否则返回 0。 */
+int  sound_id_from_sfx_name(const char* name, SoundId* out_id);
 
 #endif /* DDZ_GUI_SOUND_H */

@@ -29,6 +29,8 @@ typedef struct {
     WidgetSlider       sld_ui_scale;
     WidgetButton       btn_avatar_pick;
     WidgetButton       btn_avatar_clear;
+    WidgetTextView     tv_res_cache;
+    WidgetButton       btn_res_cache_clear;
     WidgetButton       btn_back_menu;
     WidgetButton       btn_back_game;
     PageId             return_page;
@@ -38,6 +40,8 @@ typedef struct {
     int                settings_dirty;
     int                ui_scale_pending_apply;
     wchar_t            avatar_status[96];
+    uint64_t           cache_bytes;
+    int                cache_files;
 } PageSettings;
 
 void           page_settings_init(PageSettings* ps, AppState* app);

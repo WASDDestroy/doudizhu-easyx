@@ -1,4 +1,4 @@
-# 斗地主服务端 · 协议规范 v1
+# 斗地主服务端 · 协议规范 v2
 
 > **本文件具有规范效力。** 服务端、GUI 客户端、AI bot 三方以此为准。
 > 代码与本文不一致时以本文为准；要改协议，**先改本文再改代码**。
@@ -14,7 +14,7 @@
 | 传输 | TCP，默认端口 **9527**（`ddz_server --port N` 可改）；同端口同时监听 UDP 用于局域网 `PROBE` 探测 |
 | 编码 | 命令与参数为 **ASCII**；昵称字段为 **UTF-8**（不含空白字符） |
 | 分帧 | **一行一条消息**，以 `\n` 结尾；行尾的 `\r` 由接收方丢弃，因此 `telnet`/`nc` 可直接手敲 |
-| 行长上限 | **512 字节**（不含 `\n`）。超长 → 回 `ERR 1001 LINE_TOO_LONG` 并**关闭连接** |
+| 行长上限 | 控制指令行上限 **512 字节**（`DDZ_LINE_MAX`，不含 `\n`）；资源数据分片行（`RES_DATA` / `RES_PUT_DATA`）上限 **4096 字节**（`DDZ_RES_LINE_MAX`，不含 `\n`，单片 BASE64 载荷上限 `DDZ_RES_CHUNK_B64_LEN = 3600`）。超长 → 回 `ERR 1001 LINE_TOO_LONG` 并**关闭连接** |
 | 大小写 | **命令关键字必须大写**；昵称保留原样 |
 | 参数分隔 | 单个或多个空格均可；解析方按空白切分，忽略空 token |
 | 空行 | 忽略（不算消息、不回错误） |
@@ -77,7 +77,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 
 > type `0..8` 是 v1 原值，保持不变；`9..12` 为 v1.1 追加；`13` 为 v1.2 追加。
 > 连对/飞机/四带二必须 `type` 与 `len` 都相同才可比；纯飞机、飞机带单、飞机带对是不同 `type`。
-> `DDZ_PROTOCOL_VERSION` 仍为 **1**：本次只追加 `type` 枚举值，消息语法和字段都没变。
+> 当前协议版本号 `DDZ_PROTOCOL_VERSION` 为 **2**（引入入座前资源下载阶段与统一动态资源通道，移除旧 `AVATAR_*` 指令）。
 
 `len` = 张数。比较规则见 `03-规则说明.md`（本轮先由 §4.7 摘要给出）。
 
@@ -89,17 +89,20 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 
 | 命令 | 语法 | 说明 |
 |---|---|---|
-| `JOIN` | `JOIN <nick>` | 请求入座，分配到当前**最小空闲座位**。成功后服务端回 `HELLO` + 广播 `SEAT` |
+| `RES_HELLO` | `RES_HELLO` | 入座前（或连接建立后）请求资源策略与资源清单，服务端回 `RES_POLICY` + `RES_ITEM*` + `RES_MANIFEST_END` |
+| `RES_GET` | `RES_GET <key>` | 按资源键拉取主题或动态资源（`JOIN` 前后均可），服务端回 `RES_BEGIN` + `RES_DATA*` + `RES_END` |
+| `RES_ACK` | `RES_ACK <manifest_sha256> <OK\|PARTIAL\|SKIP>` | 客户端在 `JOIN` 前确认资源下载阶段结果；`REQUIRED` 房间要求 `<manifest_sha256>` 与当前清单一致且状态为 `OK` |
+| `RES_PUT_BEGIN` | `RES_PUT_BEGIN <key> <size> <sha256>` | 入座后上传本人座位的动态资源（仅允许 `seat.<seat>.avatar` 与 `seat.<seat>.profile`）；`size=0` 且 `sha256=-` 表示清空槽位 |
+| `RES_PUT_DATA` | `RES_PUT_DATA <b64_chunk>` | 上传动态资源 BASE64 分片（单片长度 `<= 3600`，整行 `<= 4096` 字节） |
+| `RES_PUT_END` | `RES_PUT_END` | 结束上传并触发大小/SHA-256/格式校验，通过后保存并向全体广播 `RES_NOTIFY` |
+| `JOIN` | `JOIN <nick>` | 请求入座，分配到当前**最小空闲座位**。成功后服务端回 `HELLO` + 广播 `SEAT`；`REQUIRED` 房间未先完成匹配 `RES_ACK OK` 则回 `ERR 1013 RES_REQUIRED` 并关闭连接 |
 | `READY` | `READY` | 声明已准备。三人全部 READY 后自动开局 |
 | `BID` | `BID <0\|1\|2\|3>` | 叫分。`0` = 不叫 |
 | `PLAY` | `PLAY <id> [<id> ...]` | 出牌，1–20 张，顺序任意（服务端自行排序） |
 | `PASS` | `PASS` | 过牌 |
 | `SYNC` | `SYNC` | 请求全量状态（断线恢复/UI 重建用） |
-| `AVATAR_BEGIN` | `AVATAR_BEGIN <total_b64_len>` | 声明开始上传头像 BASE64 载荷（`1 <= total_b64_len <= 349616` 且为 4 的倍数） |
-| `AVATAR_DATA` | `AVATAR_DATA <b64_chunk>` | 上传头像 BASE64 分片（单片长度 `<= 440`，保证整行 `<= 512` 字节） |
-| `AVATAR_END` | `AVATAR_END` | 结束头像上传并提交校验，校验通过后服务端保存并向全体广播该座位头像 |
 | `PROBE` | `PROBE` | 局域网/房间状态探测（可在 `JOIN` 前通过 TCP 或向服务端端口发送 UDP 报文），不占用玩家席位，服务端回 `ROOM` |
-| `MSG` | `MSG <msg_id> <GLOBAL\|FARMERS>` | 对局中发送预设短消息；报文仅含指令、编译期预设短消息 ID 与可见对象（`GLOBAL` 全场可见，`FARMERS` 仅农民可见），不传正文文本 |
+| `MSG` | `MSG <msg_id> <GLOBAL\|FARMERS>` | 对局中发送预设短消息；报文仅含指令、短消息 ID 与可见对象（`GLOBAL` 全场可见，`FARMERS` 仅农民可见），不传正文文本 |
 | `PING` | `PING` | 心跳，服务端立即回 `PONG` |
 | `QUIT` | `QUIT` | 主动退出，服务端关闭连接 |
 
@@ -107,8 +110,15 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 
 | 命令 | 语法 | 发送时机 | 接收者 |
 |---|---|---|---|
+| `RES_POLICY` | `RES_POLICY <NONE\|OPTIONAL\|REQUIRED> <manifest_sha256> <item_count> <total_bytes>` | 回应 `RES_HELLO` | 该客户端 |
+| `RES_ITEM` | `RES_ITEM <key> <type> <THEME\|DYNAMIC> <size> <sha256>` | 紧随 `RES_POLICY` 逐条下发当前清单项 | 该客户端 |
+| `RES_MANIFEST_END` | `RES_MANIFEST_END` | 清单下发结束标记 | 该客户端 |
+| `RES_BEGIN` | `RES_BEGIN <key> <size> <sha256>` | 回应 `RES_GET`，开始发送资源载荷 | 该客户端 |
+| `RES_DATA` | `RES_DATA <key> <b64_chunk>` | 分片传输资源 BASE64 数据（单片 `<= 3600`，整行 `<= 4096`） | 该客户端 |
+| `RES_END` | `RES_END <key>` | 资源载荷发送完成 | 该客户端 |
+| `RES_NOTIFY` | `RES_NOTIFY <key> <type> <THEME\|DYNAMIC> <size> <sha256>` | 某座位动态资源更新或清空（清空时 `size=0`、`sha256=-`），以及新玩家入座后同步已有座位动态资源 | 全体 / 目标客户端 |
 | `HELLO` | `HELLO <ver> <seat>` | `JOIN` 成功后 | 该客户端 |
-| `ROOM` | `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick>` | 回应 `PROBE` | 该客户端 / 探测来源 |
+| `ROOM` | `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick> <NONE\|OPTIONAL\|REQUIRED>` | 回应 `PROBE` | 该客户端 / 探测来源 |
 | `SEAT` | `SEAT <seat> <nick>` | 有人入座 | 全体 |
 | `SEAT_LEAVE` | `SEAT_LEAVE <seat>` | 有人离开 | 全体 |
 | `START` | `START <first_bidder>` | 一局开始 | 全体 |
@@ -124,9 +134,6 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `MULT` | `MULT <value>` | 倍数变化（炸弹/王炸） | 全体 |
 | `OVER` | `OVER <side> <seat> <base> <mult> <s0> <s1> <s2>` | 一局结束 | 全体 |
 | `REMATCH_REQ` | `REMATCH_REQ <seat> <nick>` | 一局正常结束后某玩家首次发送 `READY` 发起再来一局申请 | 除发起者外的其他客户端 |
-| `AVATAR_BEGIN` | `AVATAR_BEGIN <seat> <total_b64_len>` | 新用户入座同步已有玩家头像 / 某座位更新或提交头像时 | 目标客户端 / 全体 |
-| `AVATAR_DATA` | `AVATAR_DATA <seat> <b64_chunk>` | 分片传输 `<seat>` 对应的头像 BASE64 数据 | 目标客户端 / 全体 |
-| `AVATAR_END` | `AVATAR_END <seat>` | `<seat>` 头像分片传输完成，接收方解码并更新头像 | 目标客户端 / 全体 |
 | `MSG` | `MSG <seat> <msg_id> <GLOBAL\|FARMERS>` | 某玩家发送合法预设短消息 | `GLOBAL`=全体；`FARMERS`=仅农民座位（绝不向地主客户端广播） |
 | `STATE` | `STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm> <ll>` | 回应 `SYNC` | 该客户端 |
 | `ERR` | `ERR <code> <TEXT>` | 请求被拒绝 | 该客户端 |
@@ -189,33 +196,59 @@ STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm
 - `ls/lt/lm/ll`：等价于 `TURN` 的 `last_seat/last_type/last_main/last_len`；无人出过牌时全为 `-1 0 0 0`
 - 应答 `SYNC` 时服务端**同时**给该客户端补一条 `HAND`（手牌是私有的，不能放在广播里）
 
-**`PROBE` / `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick>`**：
-- `ver`：协议版本号（`DDZ_PROTOCOL_VERSION`，当前为 `1`）
+**`PROBE` / `ROOM <ver> <port> <phase> <occupied> <max_seats> <bots> <host_nick> <NONE|OPTIONAL|REQUIRED>`**：
+- `ver`：协议版本号（`DDZ_PROTOCOL_VERSION`，当前为 `2`）
 - `port`：服务端 TCP 监听端口（如 `9527`）
 - `phase`：当前阶段（`0`=WAITING, `1`=BIDDING, `2`=PLAYING, `3`=OVER）
 - `occupied`：当前已占席位数（已入座人类 + bot），范围 `0..3`
 - `max_seats`：最大席位数，固定 `3`
 - `bots`：bot 席位数，范围 `0..3`
 - `host_nick`：最小号已入座人类玩家的 UTF-8 昵称（不含空白）；若暂无人类入座则为 `-`
+- `policy`：服务端资源下载策略（`NONE` / `OPTIONAL` / `REQUIRED`）
 - **不占席位约束**：`PROBE` 不占用玩家席位，即使房间已满或正在对局中仍应正常回复 `ROOM`；未 `JOIN` 的探测连接断开时不会广播 `SEAT_LEAVE`，也不会中止对局。
 
-**`AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END`（玩家头像 BASE64 同步）**：
-- **载荷格式**：
-  - 自定义头像：24-bit（或 32-bit）无压缩 `256x256` Windows BMP 位图（24-bit 标准长度为 `54 + 256 * 256 * 3 = 196662` 字节；原始最大 `262208` 字节，BASE64 最大长度 `349616` 字节）。
-  - 无头像回落魔数：原始 ASCII 字节 `"DDZ_DEFAULT_AVATAR"`（18 字节）经 BASE64 编码后为 `"RERaX0RFRkFVTFRfQVZBVEFS"`（24 字符）。接收方解码 BASE64 后若等于该魔数，则回落到基于昵称生成的默认文本头像。
-- **C2S 校验（仅限已 `JOIN` 座位；未 `JOIN` 返回 `ERR 1003 NOT_JOINED`）**：
-  - `AVATAR_BEGIN <total_b64_len>`：要求 `1 <= total_b64_len <= 349616` 且为 4 的倍数。
-  - `AVATAR_DATA <b64_chunk>`：要求处于上传中状态、`b64_chunk` 为合法 BASE64 字符且累计长度不超过 `total_b64_len`；单片上限 440 字符以严格遵守 `DDZ_LINE_MAX = 512`。
-  - `AVATAR_END`：要求累计长度恰好等于 `total_b64_len`，且解码后要么等于 `"DDZ_DEFAULT_AVATAR"` 魔数，要么为合法的 256×256 无压缩 BMP。
-  - 任一步骤校验失败均返回 `ERR 1002 BAD_COMMAND` 并清理本次未提交缓冲，**不破坏该座位此前已提交的头像**。
-- **同步时序**：
-  - 玩家 `JOIN` 时服务端先将该座位的头像初始化为 BASE64(`DDZ_DEFAULT_AVATAR`)，回复 `HELLO` 后依次为已有座位 `k != seat` 发送 `SEAT <k> <nick>` 及 `AVATAR_BEGIN/DATA/END`（将老玩家头像同步给新加入客户端），再广播 `SEAT <seat> <nick>`。
-  - 客户端收到 `HELLO` 后立即上传本地头像（256×256 BMP 的 BASE64，或无头像时上传 BASE64(`DDZ_DEFAULT_AVATAR`)）；服务端收到合法 `AVATAR_END` 后保存并向全体已入座客户端广播 `AVATAR_BEGIN/DATA/END`（将新用户或更新后的头像广播给其他客户端）。
-  - 机器人座位（开房预设或 `ddz_server_fill_bots` 补位）同样初始化为 BASE64(`DDZ_DEFAULT_AVATAR`) 并广播对应的 `AVATAR_BEGIN/DATA/END`。
-  - 玩家断开触发 `SEAT_LEAVE <seat>` 时，服务端与客户端同步清理该座位缓存的头像。
+**资源下载阶段（Pre-JOIN）与动态玩家资源（Post-JOIN，v2）**：
+- **入座前资源协商与下载（Pre-JOIN）**：
+  1. 客户端连上 TCP 后先发 `RES_HELLO`。
+  2. 服务端回复 `RES_POLICY <NONE|OPTIONAL|REQUIRED> <manifest_sha256> <item_count> <total_bytes>`，随后对清单中每一项发送 `RES_ITEM <key> <type> <THEME|DYNAMIC> <size> <sha256>`，最后以 `RES_MANIFEST_END` 结束。
+     - `manifest_sha256` 为对所有 `THEME` 条目按 `key` 字典序排列后，逐行拼接 `"<key> <size> <sha256>\n"` 计算得到的 64 字符小写十六进制 SHA-256；当 `THEME` 条目数为 0（或策略为 `NONE`）时为 `-`。
+     - `item_count` 与 `total_bytes` 统计清单中的 `THEME` 条目总数与总字节数。
+  3. 客户端按本地内容寻址缓存（按 `sha256` 校验命中）决定需要下载的资源，逐项发送 `RES_GET <key>`。服务端回复 `RES_BEGIN <key> <size> <sha256>`，分片发送 `RES_DATA <key> <b64_chunk>`（每片 `<= DDZ_RES_CHUNK_B64_LEN = 3600` 字符，整行 `<= DDZ_RES_LINE_MAX = 4096` 字节），最后发送 `RES_END <key>`。
+     - 若资源不存在，服务端回 `ERR 1014 RES_NOT_FOUND`；若参数/key 非法，回 `ERR 1015 RES_INVALID`。
+     - 单项下载失败或校验不通过时客户端最多重试 `DDZ_RES_MAX_RETRIES = 3` 次；传输停滞超时 `DDZ_RES_STALL_TIMEOUT_MS = 15000` ms。
+  4. 下载阶段结束后客户端发送 `RES_ACK <manifest_sha256> <OK|PARTIAL|SKIP>`，再发送 `JOIN <nick>`。
+     - `NONE`：客户端无需下载主题资源，直接发 `RES_ACK - SKIP`（或直接 `JOIN`）即可入座。
+     - `OPTIONAL`：客户端可发送 `OK`、`PARTIAL` 或 `SKIP` 后正常 `JOIN`；缺失资源回落至客户端内置默认资源并记录告警。
+     - `REQUIRED`：客户端必须先发送 `<manifest_sha256>` 与当前服务端一致的 `RES_ACK <manifest_sha256> OK`；若未完成即发送 `JOIN`，服务端回 `ERR 1013 RES_REQUIRED` 并**关闭连接**。
+- **入座后动态玩家资源（Post-JOIN，不受 `NONE` 策略限制）**：
+  - 无论房间资源策略是否为 `NONE`，玩家入座后均可通过统一资源通道同步座位头像与个人档案：
+    - `seat.<seat>.avatar`（type=`bmp`）：256×256 无压缩 24/32-bit Windows BMP 位图（体积不超过 `DDZ_AVATAR_MAX_RAW_BYTES = 262208` 字节），或 `size=0`、`sha256=-` 表示清空并回落默认头像。
+    - `seat.<seat>.profile`（type=`profile`）：UTF-8 键值对文本，格式为：
+      ```text
+      user_id=<ascii>
+      nick=<utf8>
+      ```
+      其中 `user_id` 长度 `0..31`，非空时仅允许 `[A-Za-z0-9._-]`；`nick` 为不含空白与换行的 UTF-8 昵称（上限 `DDZ_NICK_LEN - 1`）。
+  - **上传权限与校验**：
+    - `RES_PUT_BEGIN <key> <size> <sha256>` / `RES_PUT_DATA <b64_chunk>` / `RES_PUT_END` 仅限已 `JOIN` 客户端调用（未入座回 `ERR 1003 NOT_JOINED`），且仅允许写入本人座位对应的 `seat.<my_seat>.avatar` 或 `seat.<my_seat>.profile`（越权或非法 key 回 `ERR 1015 RES_INVALID`）。
+    - 若 `size > DDZ_RES_MAX_FILE_BYTES`（或头像超过 `DDZ_AVATAR_MAX_RAW_BYTES`），回 `ERR 1016 RES_TOO_LARGE`。
+    - 当 `size == 0` 且 `sha256 == "-"` 时，提交 `RES_PUT_END` 即清空该动态槽位并广播 `RES_NOTIFY <key> <type> DYNAMIC 0 -`。
+    - 当 `size > 0` 时，服务端在 `RES_PUT_END` 校验解码长度、SHA-256 与格式（头像校验 256×256 BMP，档案校验 `user_id`/`nick` 格式）；任一步骤失败回 `ERR 1015 RES_INVALID` 并丢弃临时缓冲，**不破坏该槽位已有数据**。
+    - 校验通过后服务端更新内存存储并向全体已入座客户端广播 `RES_NOTIFY <key> <type> DYNAMIC <size> <sha256>`；其他客户端按需通过 `RES_GET <key>` 拉取（命中本地缓存则免下载）。
+    - 新玩家 `JOIN` 成功后，服务端向其发送已有座位的 `RES_NOTIFY` 列表以便按需拉取；玩家离开（`SEAT_LEAVE`）时，服务端清空该座位动态槽位并广播 `size=0 sha256=-` 的 `RES_NOTIFY`。
+- **服务端资源目录约定与上限**：
+  - 服务端可通过配置 `res_dir` 挂载主题资源目录，自动扫描以下约定路径：
+    - `audio/bgm.wav` → key `audio.bgm`，type `wav`（须为合法 16-bit PCM RIFF/WAVE）
+    - `audio/sfx/<name>.wav` → key `audio.sfx.<name>`，type `wav`（须为合法 16-bit PCM RIFF/WAVE）
+    - `table/bg.{png,jpg,bmp}` → key `table.bg`，type `png|jpg|bmp`
+    - `cards/back.{png,jpg,bmp}` → key `cards.back`，type `png|jpg|bmp`
+    - `cards/<0..53>.{png,jpg,bmp}` → key `cards.<0..53>`，type `png|jpg|bmp`
+    - `messages.txt` → key `messages`，type `txt`（每行 `<id>\t<UTF-8 text>`，忽略空行与 `#` 注释，自动兼容 UTF-8 BOM 与 CRLF/LF）
+    - 可选 `manifest.txt` → 每行 `<key> <type> <rel_path>`，用于追加或映射自定义相对路径（严禁包含 `..` 路径穿越或绝对路径）。
+  - **资源上限**：单文件 `DDZ_RES_MAX_FILE_BYTES = 16 MB`，主题总计 `DDZ_RES_MAX_TOTAL_BYTES = 64 MB`，最大条目数 `DDZ_RES_MAX_ITEMS = 128`，单片重试 `DDZ_RES_MAX_RETRIES = 3`，停滞超时 `DDZ_RES_STALL_TIMEOUT_MS = 15000` ms。
 
 **`MSG <msg_id> <GLOBAL|FARMERS>` / `MSG <seat> <msg_id> <GLOBAL|FARMERS>`（预设短消息）**：
-- **编译期共享数据源**：服务端与客户端在编译期从同一份预设数据源（`include/messages.h` + `src/messages.cpp`）载入全部短消息 ID 与对应文本。
+- **共享数据源与主题覆盖**：默认从编译期预设数据源（`include/messages.h` + `src/messages.cpp`）载入短消息表；若服务端资源目录提供 `messages.txt`（资源 key `messages`），则服务端与下载该资源的客户端均以该房间的 `DdzMessageCatalog` 为准。
 - **最小报文载荷**：上行 `MSG <msg_id> <GLOBAL|FARMERS>` 与下行 `MSG <seat> <msg_id> <GLOBAL|FARMERS>` 仅传递指令关键字、整数 `msg_id` 与 ASCII 可见范围标识（`GLOBAL` 或 `FARMERS`），绝不在线路上发送自定义或明文短消息正文；客户端收到 `MSG` 后按本地内置 `msg_id` 映射表渲染具体文本。
 - **服务端校验顺序**（任何错误均严格无副作用，且不重置出牌/叫分倒计时）：
   1. 未 `JOIN` → `ERR 1003 NOT_JOINED`
@@ -290,7 +323,7 @@ OVER    ──三人再次 READY──→ START
 
 | code | TEXT | 含义 | 会否关连接 |
 |---|---|---|---|
-| 1001 | `LINE_TOO_LONG` | 行超过 512 字节 | 是 |
+| 1001 | `LINE_TOO_LONG` | 行超过上限（控制行 512 字节 / 资源数据行 4096 字节） | 是 |
 | 1002 | `BAD_COMMAND` | 未知命令 / 参数个数不对 / 数字非法 | 否 |
 | 1003 | `NOT_JOINED` | 尚未 `JOIN` 就发其它命令 | 否 |
 | 1004 | `NOT_YOUR_TURN` | 不是你的回合 | 否 |
@@ -298,6 +331,10 @@ OVER    ──三人再次 READY──→ START
 | 1010 | `ROOM_FULL` | 座位已满 | 是 |
 | 1011 | `BAD_SEAT` | 座位号越界（内部/机器人席位用） | 否 |
 | 1012 | `ALREADY_JOINED` | 重复 `JOIN` | 否 |
+| 1013 | `RES_REQUIRED` | `REQUIRED` 房间未先完成匹配 `RES_ACK OK` 即发送 `JOIN` | 是 |
+| 1014 | `RES_NOT_FOUND` | 请求的资源 key 不存在 | 否 |
+| 1015 | `RES_INVALID` | 资源 key、校验和、分片或载荷格式非法，或无权写入目标槽位 | 否 |
+| 1016 | `RES_TOO_LARGE` | 资源大小超过限制（单文件 16MB / 总计 64MB / 头像上限） | 否 |
 | 2001 | `BAD_COMBO` | 不构成合法牌型（张数不对、顺子有 2、带牌不合法…） | 否 |
 | 2002 | `CARD_NOT_OWNED` | 出的牌不在自己手上（含重复 id） | 否 |
 | 2003 | `CANNOT_BEAT` | 牌型合法但压不过上家 | 否 |
@@ -314,17 +351,21 @@ OVER    ──三人再次 READY──→ START
 3 人：`alice`(座位 0)、`bob`(1)、`carol`(2)。`S→all` 表示广播给三个连接。
 
 ```text
-# 入座
+# 资源下载阶段与入座（以策略 NONE 为例；OPTIONAL/REQUIRED 按需 RES_GET 后发 RES_ACK）
+C(alice) → RES_HELLO
+S→alice   RES_POLICY NONE - 0 0
+S→alice   RES_MANIFEST_END
+C(alice) → RES_ACK - SKIP
 C(alice) → JOIN alice
-S→alice   HELLO 1 0
+S→alice   HELLO 2 0
 S→all     SEAT 0 alice
 
 C(bob)   → JOIN bob
-S→bob     HELLO 1 1
+S→bob     HELLO 2 1
 S→all     SEAT 1 bob
 
 C(carol) → JOIN carol
-S→carol   HELLO 1 2
+S→carol   HELLO 2 2
 S→all     SEAT 2 carol
 
 # 准备开局（三人各发一条 READY）
@@ -448,3 +489,4 @@ S→landlord  ERR 2004 MUST_BEAT
 | v1.5 | 新增再来一局申请广播 `REMATCH_REQ <seat> <nick>`：一局正常结束后收到玩家首次 `READY` 时，向除发起者外的其他客户端广播该消息；协议版本号仍为 `1` |
 | v1.6 | 新增分片头像同步指令 `AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END`：支持 256×256 无压缩 BMP 位图及无头像魔数 `DDZ_DEFAULT_AVATAR` 的 BASE64 传输与入座/更新广播；保持 `DDZ_LINE_MAX = 512` 与 `DDZ_PROTOCOL_VERSION = 1` |
 | v1.7 | 新增预设短消息指令 `MSG <msg_id> <GLOBAL\|FARMERS>` 与广播 `MSG <seat> <msg_id> <GLOBAL\|FARMERS>`：服务端与客户端编译期共享预设短消息表，服务端校验地主权限并过滤 `FARMERS` 广播（绝不发给地主），错误码新增 `2006 BAD_MSG_ID` 与 `2007 FORBIDDEN_SCOPE`；`DDZ_PROTOCOL_VERSION` 仍为 `1` |
+| v2 | `DDZ_PROTOCOL_VERSION` 升至 `2`。新增入座前资源下载阶段（`RES_HELLO` / `RES_POLICY` / `RES_ITEM` / `RES_MANIFEST_END` / `RES_GET` / `RES_BEGIN` / `RES_DATA` / `RES_END` / `RES_ACK`）与入座后动态玩家资源通道（`RES_PUT_BEGIN` / `RES_PUT_DATA` / `RES_PUT_END` / `RES_NOTIFY`）；完全移除旧 `AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END` 指令；`ROOM` 应答末尾追加 `<NONE\|OPTIONAL\|REQUIRED>`；新增 `DDZ_RES_LINE_MAX = 4096` 与错误码 `1013 RES_REQUIRED`、`1014 RES_NOT_FOUND`、`1015 RES_INVALID`、`1016 RES_TOO_LARGE` |

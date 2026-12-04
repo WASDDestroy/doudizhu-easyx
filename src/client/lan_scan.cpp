@@ -10,6 +10,7 @@
 
 #include "ddz_client.h"
 #include "tcp.h"
+#include "res_store.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,7 +99,9 @@ static int parse_room_line(const char* line, const char* peer_ip,
     char* p;
     char* cmd;
     char* nick;
+    char* policy_tok;
     int ver, port, phase, occupied, max_seats, bots;
+    int res_policy = DDZ_RES_POLICY_NONE;
     int len;
 
     if (!line || !peer_ip || !*peer_ip || !out) return 0;
@@ -123,6 +126,12 @@ static int parse_room_line(const char* line, const char* peer_ip,
     if (!scan_parse_int(scan_next_tok(&p), &bots)) return 0;
     nick = scan_next_tok(&p);
     if (!nick || !*nick) return 0;
+    policy_tok = scan_next_tok(&p);
+    if (policy_tok && *policy_tok) {
+        if (ddz_res_policy_from_str(policy_tok, &res_policy) != 0) {
+            res_policy = DDZ_RES_POLICY_NONE;
+        }
+    }
 
     if (ver != DDZ_PROTOCOL_VERSION) return 0;
     if (port != expected_port) return 0;
@@ -145,6 +154,7 @@ static int parse_room_line(const char* line, const char* peer_ip,
         strncpy(out->host_nick, nick, DDZ_NICK_LEN - 1);
         out->host_nick[DDZ_NICK_LEN - 1] = '\0';
     }
+    out->res_policy = res_policy;
     return 1;
 }
 

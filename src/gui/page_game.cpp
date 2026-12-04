@@ -4,6 +4,7 @@
 #include "sound.h"
 #include "settings_store.h"
 #include "avatar_gui.h"
+#include "res_gui.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -338,6 +339,10 @@ static const wchar_t* err_code_to_zh(int code)
     case DDZ_ERR_ROOM_FULL:      return L"房间已满";
     case DDZ_ERR_BAD_SEAT:       return L"座位错误";
     case DDZ_ERR_ALREADY_JOINED: return L"你已经加入过了";
+    case DDZ_ERR_RES_REQUIRED:   return L"服务器强制要求下载资源，加载失败无法加入";
+    case DDZ_ERR_RES_NOT_FOUND:  return L"请求的服务器资源不存在";
+    case DDZ_ERR_RES_INVALID:    return L"服务器资源校验失败或格式无效";
+    case DDZ_ERR_RES_TOO_LARGE:  return L"资源体积超出服务器上限";
     case DDZ_ERR_BAD_COMBO:      return L"选中的牌型不合法";
     case DDZ_ERR_CARD_NOT_OWNED: return L"手牌校验失败";
     case DDZ_ERR_CANNOT_BEAT:    return L"压不过上家的牌";
@@ -382,14 +387,56 @@ static int can_use_farmer_scope(const AppState* app)
     return 1;
 }
 
-static void chat_list_metrics(const PageGame* pg, int* out_row_h, int* out_gap,
+static int active_msg_count(const AppState* app)
+{
+    if (app && app->client) {
+        return ddz_client_msg_count(app->client);
+    }
+    return ddz_messages_count();
+}
+
+static int active_msg_at(const AppState* app, int idx, int* id_out,
+                         char* text_out, int text_cap)
+{
+    if (app && app->client) {
+        return ddz_client_msg_at(app->client, idx, id_out, text_out, text_cap);
+    }
+    {
+        const DdzPresetMessage* pm = ddz_messages_at(idx);
+        if (!pm) return 0;
+        if (id_out) *id_out = pm->id;
+        if (text_out && text_cap > 0) {
+            strncpy(text_out, pm->text ? pm->text : "", (size_t)(text_cap - 1));
+            text_out[text_cap - 1] = '\0';
+        }
+        return 1;
+    }
+}
+
+static int active_msg_text(const AppState* app, int msg_id, char* out, int cap)
+{
+    if (!out || cap <= 0) return 0;
+    out[0] = '\0';
+    if (app && app->client) {
+        return ddz_client_msg_text(app->client, msg_id, out, cap);
+    }
+    {
+        const char* s = ddz_messages_text(msg_id);
+        if (!s || !s[0]) return 0;
+        strncpy(out, s, (size_t)(cap - 1));
+        out[cap - 1] = '\0';
+        return (int)strlen(out);
+    }
+}
+
+static void chat_list_metrics(const PageGame* pg, int total,
+                              int* out_row_h, int* out_gap,
                               int* out_vis_rows, int* out_max_scroll)
 {
     int row_h = ui_dp(34);
     int gap = ui_dp(4);
     int step = row_h + gap;
     int vis = 1;
-    int total = ddz_messages_count();
     int max_sc;
     if (pg && pg->chat_list_rect.h > 0 && step > 0) {
         vis = (pg->chat_list_rect.h + gap) / step;
@@ -411,7 +458,56 @@ static UiRect chat_list_item_rect(const PageGame* pg, int vis_idx, int row_h, in
                         row_h);
 }
 
-static void layout_chat_panel(PageGame* pg)
+static void layout_res_warning_banner(PageGame* pg)
+{
+    int bw = ui_dp(660);
+    int bh = ui_dp(38);
+    int max_bw;
+    int bx, by;
+    int btn_sz = ui_dp(24);
+
+    if (!pg) return;
+    max_bw = pg->gs.win_w - ui_dp(40);
+    if (bw > max_bw) bw = max_bw;
+    if (bw < ui_dp(260)) bw = ui_dp(260);
+
+    bx = (pg->gs.win_w - bw) / 2;
+    by = pg->gs.center_banner_rect.y + pg->gs.center_banner_rect.h + ui_dp(6);
+    pg->res_warning_rect = ui_rect_make(bx, by, bw, bh);
+    pg->btn_res_warning_close.rect = ui_rect_make(bx + bw - btn_sz - ui_dp(8),
+                                                  by + (bh - btn_sz) / 2,
+                                                  btn_sz, btn_sz);
+}
+
+static void populate_res_warning_banner(PageGame* pg, DdzClient* cli)
+{
+    int cnt;
+    char detail[128];
+    wchar_t wdetail[128];
+
+    if (!pg || !cli) return;
+    cnt = ddz_client_res_warning_count(cli);
+    if (cnt <= 0) return;
+
+    detail[0] = '\0';
+    wdetail[0] = L'\0';
+    if (ddz_client_res_warning_text(cli, 0, detail, (int)sizeof(detail)) > 0 && detail[0] != '\0') {
+        ui_utf8_to_wide(detail, wdetail, 128);
+    }
+
+    pg->res_warning_count = cnt;
+    pg->res_warning_active = 1;
+    if (wdetail[0] != L'\0') {
+        swprintf(pg->res_warning_msg, 256,
+                 L"资源告警: %d 项可选资源加载失败，已回落本地默认 (%ls)", cnt, wdetail);
+    } else {
+        swprintf(pg->res_warning_msg, 256,
+                 L"资源告警: %d 项可选资源下载/校验失败，已自动回落为本地默认资源", cnt);
+    }
+    pg->res_warning_msg[255] = L'\0';
+}
+
+static void layout_chat_panel(PageGame* pg, int total_msgs)
 {
     int pw = ui_dp(360);
     int max_pw;
@@ -423,14 +519,15 @@ static void layout_chat_panel(PageGame* pg)
     int bottom_h = ui_dp(34);
     int row_h = ui_dp(34);
     int gap = ui_dp(4);
-    int total_msgs = ddz_messages_count();
-    int want_rows = (total_msgs < 7) ? total_msgs : 7;
+    int want_rows;
     int list_h;
     int ph, max_ph;
     int btn_w;
     int max_sc = 0;
 
     if (!pg) return;
+    if (total_msgs <= 0) total_msgs = ddz_messages_count();
+    want_rows = (total_msgs < 7) ? total_msgs : 7;
     max_pw = pg->gs.win_w - ui_dp(24);
     if (pw > max_pw) pw = max_pw;
     if (pw < ui_dp(240)) pw = ui_dp(240);
@@ -468,7 +565,7 @@ static void layout_chat_panel(PageGame* pg)
                                                  pw - pad14 * 2, bottom_h);
     }
 
-    chat_list_metrics(pg, NULL, NULL, NULL, &max_sc);
+    chat_list_metrics(pg, total_msgs, NULL, NULL, NULL, &max_sc);
     if (pg->chat_scroll > max_sc) pg->chat_scroll = max_sc;
     if (pg->chat_scroll < 0) pg->chat_scroll = 0;
 }
@@ -674,11 +771,16 @@ static void reset_table_state(PageGame* pg)
         pg->seat_occupied[i] = 0;
         pg->seat_avatar_synced[i] = 0;
         pg->seat_names[i][0] = L'\0';
+        pg->seat_user_ids[i][0] = L'\0';
         pg->seat_action[i] = 0;
         pg->seat_played_n[i] = 0;
         pg->seat_bid_score[i] = 0;
         widget_hover_reset(&pg->pass_hover[i]);
     }
+    pg->res_applied = 0;
+    pg->res_warning_active = 0;
+    pg->res_warning_count = 0;
+    pg->res_warning_msg[0] = L'\0';
     avatar_gui_clear_all_seats();
     cancel_all_play_anims(pg);
     cancel_deal_anim(pg);
@@ -712,6 +814,24 @@ static void refresh_seat_names(PageGame* pg, DdzClient* cli)
         if (ddz_client_nick(cli, i, buf, sizeof(buf)) > 0) {
             pg->seat_occupied[i] = 1;
             ui_utf8_to_wide(buf, pg->seat_names[i], DDZ_NICK_LEN);
+        }
+    }
+}
+
+static void refresh_seat_user_ids(PageGame* pg, const AppState* app)
+{
+    int i;
+    int my_seat = -1;
+    char ubuf[DDZ_USER_ID_LEN];
+    if (!pg || !app || !app->client) return;
+    my_seat = ddz_client_my_seat(app->client);
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        ubuf[0] = '\0';
+        if (ddz_client_seat_user_id(app->client, i, ubuf, (int)sizeof(ubuf)) > 0 &&
+            ubuf[0] != '\0' && strcmp(ubuf, "-") != 0) {
+            ui_utf8_to_wide(ubuf, pg->seat_user_ids[i], DDZ_USER_ID_LEN);
+        } else if (i == my_seat && app->settings.user_id[0] != '\0') {
+            ui_utf8_to_wide(app->settings.user_id, pg->seat_user_ids[i], DDZ_USER_ID_LEN);
         }
     }
 }
@@ -803,9 +923,12 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
                        WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&pg->btn_confirm_quit, ui_rect_make(0, 0, 152, 44), L"确认退出",
                        WIDGET_BTN_STYLE_DANGER);
+    widget_button_init(&pg->btn_res_warning_close, ui_rect_make(0, 0, 24, 24), L"×",
+                       WIDGET_BTN_STYLE_NEUTRAL);
     layout_center_buttons(pg);
     layout_pause_modals(pg);
-    layout_chat_panel(pg);
+    layout_res_warning_banner(pg);
+    layout_chat_panel(pg, ddz_messages_count());
     reset_table_state(pg);
 }
 
@@ -824,7 +947,8 @@ void page_game_layout(PageGame* pg, int win_w, int win_h)
     pg->btn_sort.rect = pg->gs.sort_btn_rect;
     layout_center_buttons(pg);
     layout_pause_modals(pg);
-    layout_chat_panel(pg);
+    layout_res_warning_banner(pg);
+    layout_chat_panel(pg, ddz_messages_count());
 }
 
 static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_mask,
@@ -847,6 +971,13 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
         cfg.first_bidder = -1;
         cfg.seed = 0;
         cfg.verbose = 0;
+        if (app->is_hosting_lan) {
+            cfg.res_policy = app->settings.res_policy;
+            snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", app->settings.res_dir);
+        } else {
+            cfg.res_policy = DDZ_RES_POLICY_NONE;
+            cfg.res_dir[0] = '\0';
+        }
         app->local_server = ddz_server_new(&cfg);
         if (app->local_server) {
             app->server_port = cfg.port;
@@ -856,7 +987,17 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
 
     if (!app->local_server) {
         if (err_buf && err_cap > 0) {
-            swprintf(err_buf, err_cap, L"本地服务端启动失败 (端口 %d 被占用)", base_port);
+            const char* srv_err = ddz_server_last_error();
+            if (app->is_hosting_lan && app->settings.res_dir[0] != '\0' &&
+                srv_err && srv_err[0] != '\0' &&
+                strstr(srv_err, "bind") == NULL && strstr(srv_err, "listen") == NULL) {
+                wchar_t werr[96];
+                ui_utf8_to_wide(srv_err, werr, 96);
+                swprintf(err_buf, err_cap, L"资源目录加载失败: %ls",
+                         werr[0] ? werr : L"请检查目录内容");
+            } else {
+                swprintf(err_buf, err_cap, L"本地服务端启动失败 (端口 %d 被占用)", base_port);
+            }
         }
         return 0;
     }
@@ -874,6 +1015,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
 
     app->client = ddz_client_new();
     if (app->client) {
+        ddz_client_set_user_id(app->client, app->settings.user_id);
         ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
     }
     if (!app->client ||
@@ -917,7 +1059,13 @@ static void format_connect_error_zh(const char* ip, int port, const char* raw_er
     if (!out || cap <= 0) return;
 
     ui_utf8_to_wide(ip ? ip : "", wip, 64);
-    if (strstr(raw, "timeout") != NULL || strstr(raw, "wsa=10060") != NULL) {
+    if (strstr(raw, "RES_REQUIRED") != NULL || strstr(raw, "required resource") != NULL) {
+        wcsncpy(out, L"服务器强制要求下载资源，加载失败无法加入", (size_t)(cap - 1));
+        out[cap - 1] = L'\0';
+    } else if (strstr(raw, "stall") != NULL) {
+        swprintf(out, cap, L"资源下载超时停滞 (%ls:%d)，已中止连接",
+                 wip[0] ? wip : L"", port);
+    } else if (strstr(raw, "timeout") != NULL || strstr(raw, "wsa=10060") != NULL) {
         swprintf(out, cap, L"连接 %ls:%d 超时（服务器离线或不可达）",
                  wip[0] ? wip : L"", port);
     } else if (strstr(raw, "wsa=10061") != NULL) {
@@ -956,6 +1104,7 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
         return 0;
     }
 
+    ddz_client_set_user_id(app->client, app->settings.user_id);
     ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
 
     if (ddz_client_connect_async(app->client, app->lan.host_ip, app->lan.port,
@@ -1034,20 +1183,42 @@ JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf
 
     if (got_connected) {
         pg->join_in_progress = 0;
+        if (!pg->res_applied) {
+            res_gui_apply_from_client(app->client);
+            pg->res_applied = 1;
+        }
+        layout_chat_panel(pg, active_msg_count(app));
+        populate_res_warning_banner(pg, app->client);
         return JOIN_POLL_SUCCESS;
     }
 
-    if (!ddz_client_connecting(app->client) &&
-        (int)(GetTickCount() - pg->join_start_tick) >= pg->join_timeout_ms + 1500) {
-        if (err_buf && err_cap > 0) {
-            wchar_t wip[64];
-            ui_utf8_to_wide(app->lan.host_ip, wip, 64);
-            swprintf(err_buf, err_cap, L"连接 %ls:%d 超时（服务器无响应）",
-                     wip[0] ? wip : L"", app->lan.port);
+    {
+        DdzResProgress rp;
+        int res_active = 0;
+        memset(&rp, 0, sizeof(rp));
+        if (ddz_client_res_progress(app->client, &rp) == 0) {
+            if (rp.stage == DDZ_RES_STAGE_MANIFEST ||
+                rp.stage == DDZ_RES_STAGE_DOWNLOADING ||
+                rp.stage == DDZ_RES_STAGE_VERIFYING) {
+                res_active = 1;
+            }
         }
-        sound_play(SND_ERROR);
-        page_game_stop(pg, app);
-        return JOIN_POLL_FAILED;
+        if (res_active) {
+            /* Do not abort on fixed 5s join timeout while resource download/verify is active;
+               client.cpp enforces DDZ_RES_STALL_TIMEOUT_MS (15s). */
+            pg->join_start_tick = GetTickCount();
+        } else if (!ddz_client_connecting(app->client) &&
+                   (int)(GetTickCount() - pg->join_start_tick) >= pg->join_timeout_ms + 1500) {
+            if (err_buf && err_cap > 0) {
+                wchar_t wip[64];
+                ui_utf8_to_wide(app->lan.host_ip, wip, 64);
+                swprintf(err_buf, err_cap, L"连接 %ls:%d 超时（服务器无响应）",
+                         wip[0] ? wip : L"", app->lan.port);
+            }
+            sound_play(SND_ERROR);
+            page_game_stop(pg, app);
+            return JOIN_POLL_FAILED;
+        }
     }
 
     return JOIN_POLL_PENDING;
@@ -1076,6 +1247,10 @@ void page_game_stop(PageGame* pg, AppState* app)
         pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
         pg->chat_hover_idx = -1;
         pg->chat_scroll = 0;
+        pg->res_applied = 0;
+        pg->res_warning_active = 0;
+        pg->res_warning_count = 0;
+        pg->res_warning_msg[0] = L'\0';
         clear_chat_bubbles(pg);
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
@@ -1083,9 +1258,11 @@ void page_game_stop(PageGame* pg, AppState* app)
         clear_rematch_requests(pg);
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             pg->seat_avatar_synced[i] = 0;
+            pg->seat_user_ids[i][0] = L'\0';
         }
     }
     avatar_gui_clear_all_seats();
+    res_gui_reset_defaults();
 }
 
 void page_game_on_return_from_settings(PageGame* pg)
@@ -1105,6 +1282,13 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_CONNECTED:
         sound_play(SND_TURN);
         refresh_seat_names(pg, app->client);
+        refresh_seat_user_ids(pg, app);
+        if (!pg->res_applied) {
+            res_gui_apply_from_client(app->client);
+            pg->res_applied = 1;
+            layout_chat_panel(pg, active_msg_count(app));
+            populate_res_warning_banner(pg, app->client);
+        }
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             if (ddz_client_seat_has_avatar(app->client, i)) {
                 avatar_gui_sync_seat_from_client(i, app->client);
@@ -1144,6 +1328,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_occupied[e->seat] = 0;
             pg->seat_avatar_synced[e->seat] = 0;
             pg->seat_names[e->seat][0] = L'\0';
+            pg->seat_user_ids[e->seat][0] = L'\0';
             pg->seat_chat[e->seat].active = 0;
             avatar_gui_clear_seat(e->seat);
             remove_rematch_request_seat(pg, e->seat);
@@ -1429,18 +1614,53 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_MSG:
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS &&
             app->settings.show_quick_messages) {
-            const char* utf8 = ddz_messages_text(e->value);
+            char utf8[DDZ_MSG_TEXT_CAP];
             SeatChatBubble* sb = &pg->seat_chat[e->seat];
+            utf8[0] = '\0';
+            active_msg_text(app, e->value, utf8, (int)sizeof(utf8));
             sb->active = 1;
             sb->msg_id = e->value;
             sb->scope = e->scope;
-            if (utf8 && utf8[0] != '\0') {
+            if (utf8[0] != '\0') {
                 ui_utf8_to_wide(utf8, sb->text, 128);
             } else {
                 swprintf(sb->text, 128, L"[消息 #%d]", e->value);
             }
             sb->expire_tick = GetTickCount() + 4500u;
             sound_play(SND_SELECT);
+        }
+        break;
+
+    case DDZ_EV_RES_PROGRESS:
+        break;
+
+    case DDZ_EV_RES_WARNING:
+        populate_res_warning_banner(pg, app->client);
+        break;
+
+    case DDZ_EV_RES_READY:
+        res_gui_apply_from_client(app->client);
+        pg->res_applied = 1;
+        layout_chat_panel(pg, active_msg_count(app));
+        populate_res_warning_banner(pg, app->client);
+        break;
+
+    case DDZ_EV_PROFILE:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            char ubuf[DDZ_USER_ID_LEN];
+            ubuf[0] = '\0';
+            if (app->client &&
+                ddz_client_seat_user_id(app->client, e->seat, ubuf, (int)sizeof(ubuf)) > 0) {
+                if (strcmp(ubuf, "-") == 0) {
+                    pg->seat_user_ids[e->seat][0] = L'\0';
+                } else {
+                    ui_utf8_to_wide(ubuf, pg->seat_user_ids[e->seat], DDZ_USER_ID_LEN);
+                }
+            } else if (e->text[0] != '\0' && strcmp(e->text, "-") != 0) {
+                ui_utf8_to_wide(e->text, pg->seat_user_ids[e->seat], DDZ_USER_ID_LEN);
+            } else {
+                pg->seat_user_ids[e->seat][0] = L'\0';
+            }
         }
         break;
 
@@ -1584,6 +1804,9 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         pg->chat_panel_open = pg->chat_panel_open ? 0 : 1;
         pg->chat_hover_idx = -1;
         pg->chat_scroll = 0;
+        if (pg->chat_panel_open) {
+            layout_chat_panel(pg, active_msg_count(app));
+        }
         pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
         if (!can_use_farmer_scope(app)) {
             pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
@@ -1600,6 +1823,9 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         pg->chat_panel_open = pg->chat_panel_open ? 0 : 1;
         pg->chat_hover_idx = -1;
         pg->chat_scroll = 0;
+        if (pg->chat_panel_open) {
+            layout_chat_panel(pg, active_msg_count(app));
+        }
         pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
         if (!can_use_farmer_scope(app)) {
             pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
@@ -1607,10 +1833,17 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         return GAME_ACT_NONE;
     }
 
+    if (pg->res_warning_active &&
+        widget_button_handle(&pg->btn_res_warning_close, msg)) {
+        sound_play(SND_CLICK);
+        pg->res_warning_active = 0;
+        return GAME_ACT_NONE;
+    }
+
     if (pg->chat_panel_open) {
         int farmer_ok = can_use_farmer_scope(app);
         int row_h = 0, gap = 0, vis_rows = 0, max_scroll = 0;
-        int total_msgs = ddz_messages_count();
+        int total_msgs = active_msg_count(app);
         int cur_phase = app->client ? ddz_client_phase(app->client) : DDZ_PHASE_WAITING;
 
         pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
@@ -1656,7 +1889,7 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
             return GAME_ACT_NONE;
         }
 
-        chat_list_metrics(pg, &row_h, &gap, &vis_rows, &max_scroll);
+        chat_list_metrics(pg, total_msgs, &row_h, &gap, &vis_rows, &max_scroll);
         if (pg->chat_scroll > max_scroll) pg->chat_scroll = max_scroll;
         if (pg->chat_scroll < 0) pg->chat_scroll = 0;
 
@@ -1696,15 +1929,15 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
                 UiRect rr = chat_list_item_rect(pg, i, row_h, gap);
                 if (ui_rect_contains(&rr, msg->x, msg->y)) {
                     int idx = pg->chat_scroll + i;
-                    const DdzPresetMessage* pm = ddz_messages_at(idx);
-                    if (!pm) break;
+                    int msg_id = 0;
+                    if (!active_msg_at(app, idx, &msg_id, NULL, 0)) break;
                     if (!app->client || pg->disconnected || pg->round_over ||
                         (cur_phase != DDZ_PHASE_BIDDING && cur_phase != DDZ_PHASE_PLAYING)) {
                         sound_play(SND_ERROR);
                         show_toast(pg, L"对局开始后可发送短消息");
                     } else {
                         int send_scope = farmer_ok ? pg->chat_scope : DDZ_MSG_SCOPE_GLOBAL;
-                        if (ddz_client_send_msg(app->client, pm->id, send_scope) == 0) {
+                        if (ddz_client_send_msg(app->client, msg_id, send_scope) == 0) {
                             sound_play(SND_CLICK);
                             pg->chat_panel_open = 0;
                             pg->chat_hover_idx = -1;
@@ -2151,6 +2384,11 @@ static void fill_avatar_for_seat(WidgetAvatar* av, const PageGame* pg, DdzClient
         wcsncpy(av->name, L"空位等待", 63);
         av->name[63] = L'\0';
     }
+    if (av->occupied && seat >= 0 && seat < DDZ_NUM_SEATS) {
+        widget_avatar_set_user_id(av, pg->seat_user_ids[seat]);
+    } else {
+        widget_avatar_set_user_id(av, L"");
+    }
 }
 
 static void draw_pause_overlay(const PageGame* pg, const AppState* app,
@@ -2321,7 +2559,7 @@ static void draw_chat_popover(const PageGame* pg, const AppState* app)
     int pad14 = ui_dp(14);
     int farmer_ok;
     int row_h = 0, gap = 0, vis_rows = 0, max_scroll = 0;
-    int total_msgs = ddz_messages_count();
+    int total_msgs = active_msg_count(app);
     int i;
     const wchar_t* hint_txt;
 
@@ -2370,20 +2608,22 @@ static void draw_chat_popover(const PageGame* pg, const AppState* app)
     ui_draw_text_rect(&hint_r, hint_txt, UI_COL_TEXT_MUTED, 13, 0,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    chat_list_metrics(pg, &row_h, &gap, &vis_rows, &max_scroll);
+    chat_list_metrics(pg, total_msgs, &row_h, &gap, &vis_rows, &max_scroll);
     (void)max_scroll;
     for (i = 0; i < vis_rows && (pg->chat_scroll + i) < total_msgs; ++i) {
         int idx = pg->chat_scroll + i;
-        const DdzPresetMessage* pm = ddz_messages_at(idx);
+        int msg_id = 0;
+        char utf8_msg[DDZ_MSG_TEXT_CAP];
         UiRect rr = chat_list_item_rect(pg, i, row_h, gap);
         UiRect tr = ui_rect_make(rr.x + ui_dp(10), rr.y, rr.w - ui_dp(20), rr.h);
         int hovered = (pg->chat_hover_idx == idx) ? 1 : 0;
-        wchar_t wline[128];
-        wchar_t wmsg[96];
+        wchar_t wline[160];
+        wchar_t wmsg[128];
 
-        if (!pm) continue;
-        ui_utf8_to_wide(pm->text, wmsg, 96);
-        swprintf(wline, 128, L"%d. %ls", pm->id, wmsg);
+        utf8_msg[0] = '\0';
+        if (!active_msg_at(app, idx, &msg_id, utf8_msg, (int)sizeof(utf8_msg))) continue;
+        ui_utf8_to_wide(utf8_msg, wmsg, 128);
+        swprintf(wline, 160, L"%d. %ls", msg_id, wmsg);
 
         ui_draw_panel_box(&rr,
                           hovered ? RGB(48, 68, 92) : UI_COL_PANEL_ALT,
@@ -2615,6 +2855,17 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         ui_draw_panel_box(&tr, RGB(46, 28, 32), UI_COL_ACCENT, 10);
         ui_draw_text_rect(&tr, pg->toast_msg, RGB(255, 240, 210), 16, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Persistent optional-resource fallback warning banner */
+    if (pg->res_warning_active && !pg->pause_menu_open && pg->res_warning_msg[0] != L'\0') {
+        UiRect wr = pg->res_warning_rect;
+        UiRect wtr = ui_rect_make(wr.x + ui_dp(12), wr.y,
+                                  wr.w - ui_dp(44), wr.h);
+        ui_draw_panel_box(&wr, RGB(68, 46, 18), UI_COL_WARN, 10);
+        ui_draw_text_rect(&wtr, pg->res_warning_msg, UI_COL_ACCENT_HOVER, 13, 1,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        widget_button_draw(&pg->btn_res_warning_close);
     }
 
     /* Quick-message popover panel */

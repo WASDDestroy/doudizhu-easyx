@@ -11,65 +11,104 @@
 
 #include "tcp.h"
 #include "avatar_codec.h"
+#include "res_store.h"
+#include "sha256.h"
 #include "game.h"
 #include "messages.h"
 #include "ddz_server.h"
 #include "ddz_bot.h"
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
 
-#define DDZ_BOT_DELAY_MIN_MS   1000u
-#define DDZ_BOT_DELAY_MAX_MS   5000u
-#define DDZ_MAX_PENDING        8
-#define DDZ_PENDING_TIMEOUT_MS 15000u
+#define DDZ_BOT_DELAY_MIN_MS     1000u
+#define DDZ_BOT_DELAY_MAX_MS     5000u
+#define DDZ_MAX_PENDING          8
+#define DDZ_PENDING_TIMEOUT_MS   ((DWORD)DDZ_RES_STALL_TIMEOUT_MS)
+#define DDZ_RES_TX_WINDOW_BYTES  65536
+#define DDZ_RES_TX_RAW_CHUNK     2700  /* 2700 raw -> 3600 Base64 == DDZ_RES_CHUNK_B64_LEN */
+#define DDZ_RES_TX_QUEUE_CAP     32
+#define DDZ_PROFILE_MAX_BYTES    512
+
+#define DDZ_PUT_KIND_AVATAR      0
+#define DDZ_PUT_KIND_PROFILE     1
+
+typedef struct {
+    int            active;
+    char           key[DDZ_RES_KEY_LEN];
+    unsigned char* buf;
+    size_t         size;
+    size_t         offset;
+    char           q[DDZ_RES_TX_QUEUE_CAP][DDZ_RES_KEY_LEN];
+    int            q_head;
+    int            q_count;
+} DdzResTx;
+
+typedef struct {
+    int   active;
+    int   kind;
+    char  key[DDZ_RES_KEY_LEN];
+    int   expected_size;
+    char  expected_sha256[DDZ_RES_SHA256_HEX_LEN + 1];
+    char* b64_buf;
+    int   b64_len;
+    int   b64_expected;
+} DdzResRx;
+
+typedef struct {
+    NetConn* conn;
+    DWORD    since;
+    int      res_acked;
+    int      res_ack_status;
+    char     res_ack_manifest[DDZ_RES_SHA256_HEX_LEN + 1];
+    DdzResTx tx;
+} DdzPendingSlot;
 
 struct DdzServer {
-    DdzServerConfig cfg;
-    NetListener*    lst;
-    NetUdp*         udp;
-    NetConn*        conn[DDZ_NUM_SEATS];
-    NetConn*        pending[DDZ_MAX_PENDING];
-    DWORD           pending_since[DDZ_MAX_PENDING];
-    char            nick[DDZ_NUM_SEATS][DDZ_NICK_LEN];
-    int             joined[DDZ_NUM_SEATS];
-    int             ready[DDZ_NUM_SEATS];
-    int             is_bot[DDZ_NUM_SEATS];
+    DdzServerConfig   cfg;
+    NetListener*      lst;
+    NetUdp*           udp;
+    NetConn*          conn[DDZ_NUM_SEATS];
+    DdzPendingSlot    pending[DDZ_MAX_PENDING];
+    char              nick[DDZ_NUM_SEATS][DDZ_NICK_LEN];
+    int               joined[DDZ_NUM_SEATS];
+    int               ready[DDZ_NUM_SEATS];
+    int               is_bot[DDZ_NUM_SEATS];
 
-    char*           avatar_b64[DDZ_NUM_SEATS];
-    int             avatar_b64_len[DDZ_NUM_SEATS];
-    char*           avatar_rx[DDZ_NUM_SEATS];
-    int             avatar_rx_len[DDZ_NUM_SEATS];
-    int             avatar_rx_expected[DDZ_NUM_SEATS];
-    int             avatar_rx_active[DDZ_NUM_SEATS];
+    DdzResStore*      res_store;
+    DdzMessageCatalog msg_catalog;
+    int               res_policy;
+    DdzResTx          seat_tx[DDZ_NUM_SEATS];
+    DdzResRx          seat_rx[DDZ_NUM_SEATS];
 
-    DdzGame*        game;
-    DdzOutbox*      out;          /* 64KB，放堆上 */
+    DdzGame*          game;
+    DdzOutbox*        out;          /* 64KB，放堆上 */
 
-    volatile int    running;
-    volatile int    fill_bots_req;
-    HANDLE          th;
-    char            err[256];
-    int             round_no;
-    int             awaiting_rematch;
-    unsigned        seed_used;
+    volatile int      running;
+    volatile int      fill_bots_req;
+    HANDLE            th;
+    char              err[256];
+    int               round_no;
+    int               awaiting_rematch;
+    unsigned          seed_used;
 
-    int             bot_wait_active;
-    int             bot_wait_seat;
-    int             bot_wait_phase;
-    DWORD           bot_wait_start;
-    DWORD           bot_wait_ms;
-    unsigned        bot_rng;
+    int               bot_wait_active;
+    int               bot_wait_seat;
+    int               bot_wait_phase;
+    DWORD             bot_wait_start;
+    DWORD             bot_wait_ms;
+    unsigned          bot_rng;
 
-    DWORD           bid_timeout_ms;   /* 0 = 禁用 */
-    DWORD           play_timeout_ms;  /* 0 = 禁用 */
-    int             turn_timer_active;
-    unsigned        turn_timer_seq;
-    DWORD           turn_timer_start;
-    DWORD           turn_timer_ms;
+    DWORD             bid_timeout_ms;   /* 0 = 禁用 */
+    DWORD             play_timeout_ms;  /* 0 = 禁用 */
+    int               turn_timer_active;
+    unsigned          turn_timer_seq;
+    DWORD             turn_timer_start;
+    DWORD             turn_timer_ms;
 };
 
 static char g_err[256] = "";
@@ -94,17 +133,21 @@ static const char* err_text(int code)
     case DDZ_ERR_NOT_JOINED:     return "NOT_JOINED";
     case DDZ_ERR_NOT_YOUR_TURN:  return "NOT_YOUR_TURN";
     case DDZ_ERR_BAD_PHASE:      return "BAD_PHASE";
-    case DDZ_ERR_ROOM_FULL:      return "ROOM_FULL";
-    case DDZ_ERR_BAD_SEAT:       return "BAD_SEAT";
-    case DDZ_ERR_ALREADY_JOINED: return "ALREADY_JOINED";
-    case DDZ_ERR_BAD_COMBO:      return "BAD_COMBO";
-    case DDZ_ERR_CARD_NOT_OWNED: return "CARD_NOT_OWNED";
-    case DDZ_ERR_CANNOT_BEAT:    return "CANNOT_BEAT";
-    case DDZ_ERR_MUST_BEAT:      return "MUST_BEAT";
-    case DDZ_ERR_BAD_BID:        return "BAD_BID";
-    case DDZ_ERR_BAD_MSG_ID:     return "BAD_MSG_ID";
+    case DDZ_ERR_ROOM_FULL:       return "ROOM_FULL";
+    case DDZ_ERR_BAD_SEAT:        return "BAD_SEAT";
+    case DDZ_ERR_ALREADY_JOINED:  return "ALREADY_JOINED";
+    case DDZ_ERR_RES_REQUIRED:    return "RES_REQUIRED";
+    case DDZ_ERR_RES_NOT_FOUND:   return "RES_NOT_FOUND";
+    case DDZ_ERR_RES_INVALID:     return "RES_INVALID";
+    case DDZ_ERR_RES_TOO_LARGE:   return "RES_TOO_LARGE";
+    case DDZ_ERR_BAD_COMBO:       return "BAD_COMBO";
+    case DDZ_ERR_CARD_NOT_OWNED:  return "CARD_NOT_OWNED";
+    case DDZ_ERR_CANNOT_BEAT:     return "CANNOT_BEAT";
+    case DDZ_ERR_MUST_BEAT:       return "MUST_BEAT";
+    case DDZ_ERR_BAD_BID:         return "BAD_BID";
+    case DDZ_ERR_BAD_MSG_ID:      return "BAD_MSG_ID";
     case DDZ_ERR_FORBIDDEN_SCOPE: return "FORBIDDEN_SCOPE";
-    default:                     return "INTERNAL";
+    default:                      return "INTERNAL";
     }
 }
 
@@ -189,93 +232,268 @@ static void broadcast_except(DdzServer* s, int exclude_seat, const char* fmt, ..
     }
 }
 
-/* ----------------------------------------------------------- 头像缓冲 */
+/* ----------------------------------------------------------- 资源通道与缓存 */
 
-static void clear_avatar_rx(DdzServer* s, int seat)
+static void send_conn_err(NetConn* c, int code)
 {
-    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
-    free(s->avatar_rx[seat]);
-    s->avatar_rx[seat] = NULL;
-    s->avatar_rx_len[seat] = 0;
-    s->avatar_rx_expected[seat] = 0;
-    s->avatar_rx_active[seat] = 0;
+    char buf[DDZ_LINE_MAX];
+    if (!c) return;
+    snprintf(buf, sizeof(buf), "ERR %d %s", code, err_text(code));
+    net_send_line(c, buf);
 }
 
-static void clear_avatar_stored(DdzServer* s, int seat)
+static void res_tx_clear(DdzResTx* tx)
 {
-    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
-    free(s->avatar_b64[seat]);
-    s->avatar_b64[seat] = NULL;
-    s->avatar_b64_len[seat] = 0;
+    if (!tx) return;
+    free(tx->buf);
+    memset(tx, 0, sizeof(*tx));
 }
 
-static int set_seat_avatar_b64(DdzServer* s, int seat, const char* b64, int len)
+static void res_rx_clear(DdzResRx* rx)
 {
-    char* copy;
-    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS || !b64 || len <= 0) return -1;
-    copy = (char*)malloc((size_t)len + 1u);
-    if (!copy) return -1;
-    memcpy(copy, b64, (size_t)len);
-    copy[len] = '\0';
-    free(s->avatar_b64[seat]);
-    s->avatar_b64[seat] = copy;
-    s->avatar_b64_len[seat] = len;
-    return 0;
+    if (!rx) return;
+    free(rx->b64_buf);
+    memset(rx, 0, sizeof(*rx));
 }
 
-static void set_seat_avatar_default(DdzServer* s, int seat)
+static void seat_avatar_key(int seat, char out[DDZ_RES_KEY_LEN])
 {
-    char magic_b64[64];
-    int len;
-    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
-    len = ddz_avatar_encode_magic_b64(magic_b64, (int)sizeof(magic_b64));
-    if (len > 0) {
-        set_seat_avatar_b64(s, seat, magic_b64, len);
+    snprintf(out, DDZ_RES_KEY_LEN, "seat.%d.avatar", seat);
+}
+
+static void seat_profile_key(int seat, char out[DDZ_RES_KEY_LEN])
+{
+    snprintf(out, DDZ_RES_KEY_LEN, "seat.%d.profile", seat);
+}
+
+static int set_seat_default_avatar_res(DdzServer* s, int seat)
+{
+    char key[DDZ_RES_KEY_LEN];
+    if (!s || !s->res_store || seat < 0 || seat >= DDZ_NUM_SEATS) return -1;
+    seat_avatar_key(seat, key);
+    return ddz_res_store_set_dynamic(
+        s->res_store, key, "bmp",
+        (const unsigned char*)DDZ_AVATAR_NONE_MAGIC,
+        DDZ_AVATAR_NONE_MAGIC_LEN);
+}
+
+static int set_seat_profile_res(DdzServer* s, int seat, const char* user_id, const char* nick)
+{
+    char key[DDZ_RES_KEY_LEN];
+    char prof[256];
+    int plen;
+    if (!s || !s->res_store || seat < 0 || seat >= DDZ_NUM_SEATS) return -1;
+    seat_profile_key(seat, key);
+    plen = ddz_profile_format(user_id, nick, prof, (int)sizeof(prof));
+    if (plen <= 0) {
+        plen = ddz_profile_format("", "-", prof, (int)sizeof(prof));
+        if (plen <= 0) return -1;
     }
+    return ddz_res_store_set_dynamic(
+        s->res_store, key, "profile",
+        (const unsigned char*)prof, plen);
 }
 
-static void deliver_seat_avatar(DdzServer* s, int dst_seat, int src_seat)
+static void deliver_res_notify_entry(DdzServer* s, int dst_seat, const DdzResEntry* e)
 {
     char line[DDZ_LINE_MAX];
-    const char* b64;
-    int total_len;
-    int off = 0;
-
-    if (!s || dst_seat < 0 || dst_seat >= DDZ_NUM_SEATS ||
-        src_seat < 0 || src_seat >= DDZ_NUM_SEATS) {
-        return;
-    }
-    if (!s->conn[dst_seat]) return;
-    if (!s->avatar_b64[src_seat] || s->avatar_b64_len[src_seat] <= 0) {
-        set_seat_avatar_default(s, src_seat);
-    }
-    b64 = s->avatar_b64[src_seat];
-    total_len = s->avatar_b64_len[src_seat];
-    if (!b64 || total_len <= 0) return;
-
-    snprintf(line, sizeof(line), "AVATAR_BEGIN %d %d", src_seat, total_len);
-    deliver(s, dst_seat, line);
-
-    while (off < total_len) {
-        int chunk_len = total_len - off;
-        if (chunk_len > DDZ_AVATAR_CHUNK_B64_LEN) {
-            chunk_len = DDZ_AVATAR_CHUNK_B64_LEN;
-        }
-        snprintf(line, sizeof(line), "AVATAR_DATA %d %.*s", src_seat, chunk_len, b64 + off);
-        deliver(s, dst_seat, line);
-        off += chunk_len;
-    }
-
-    snprintf(line, sizeof(line), "AVATAR_END %d", src_seat);
+    if (!s || !e || dst_seat < 0 || dst_seat >= DDZ_NUM_SEATS || !s->conn[dst_seat]) return;
+    snprintf(line, sizeof(line), "RES_NOTIFY %s %s %s %llu %s",
+             e->key, e->type, ddz_res_scope_to_str(e->scope),
+             (unsigned long long)e->size, e->sha256);
     deliver(s, dst_seat, line);
 }
 
-static void broadcast_seat_avatar(DdzServer* s, int src_seat)
+static void deliver_seat_dynamic_notifies(DdzServer* s, int dst_seat, int src_seat)
+{
+    char akey[DDZ_RES_KEY_LEN];
+    char pkey[DDZ_RES_KEY_LEN];
+    const DdzResEntry* e;
+    if (!s || !s->res_store) return;
+    seat_avatar_key(src_seat, akey);
+    seat_profile_key(src_seat, pkey);
+    e = ddz_res_store_find(s->res_store, akey);
+    if (e) deliver_res_notify_entry(s, dst_seat, e);
+    e = ddz_res_store_find(s->res_store, pkey);
+    if (e) deliver_res_notify_entry(s, dst_seat, e);
+}
+
+static void broadcast_res_notify_entry(DdzServer* s, const DdzResEntry* e)
+{
+    int k;
+    if (!s || !e) return;
+    for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+        deliver_res_notify_entry(s, k, e);
+    }
+}
+
+static void broadcast_seat_dynamic_notifies(DdzServer* s, int src_seat)
 {
     int k;
     for (k = 0; k < DDZ_NUM_SEATS; ++k) {
-        deliver_seat_avatar(s, k, src_seat);
+        deliver_seat_dynamic_notifies(s, k, src_seat);
     }
+}
+
+static void send_res_manifest(DdzServer* s, NetConn* c)
+{
+    char line[DDZ_LINE_MAX];
+    const char* policy_str;
+    const char* manifest_sha;
+    int theme_count = 0;
+    uint64_t theme_bytes = 0;
+    int total_entries;
+    int i;
+
+    if (!s || !c || !s->res_store) return;
+
+    policy_str = ddz_res_policy_to_str(s->res_policy);
+    if (s->res_policy == DDZ_RES_POLICY_NONE) {
+        manifest_sha = "-";
+        theme_count = 0;
+        theme_bytes = 0u;
+    } else {
+        manifest_sha = ddz_res_store_manifest_sha256(s->res_store);
+        ddz_res_store_theme_totals(s->res_store, &theme_count, &theme_bytes);
+    }
+
+    snprintf(line, sizeof(line), "RES_POLICY %s %s %d %llu",
+             policy_str, manifest_sha, theme_count, (unsigned long long)theme_bytes);
+    net_send_line(c, line);
+
+    total_entries = ddz_res_store_count(s->res_store);
+    for (i = 0; i < total_entries; ++i) {
+        const DdzResEntry* e = ddz_res_store_at(s->res_store, i);
+        if (!e) continue;
+        if (e->scope == DDZ_RES_SCOPE_THEME && s->res_policy == DDZ_RES_POLICY_NONE) {
+            continue;
+        }
+        snprintf(line, sizeof(line), "RES_ITEM %s %s %s %llu %s",
+                 e->key, e->type, ddz_res_scope_to_str(e->scope),
+                 (unsigned long long)e->size, e->sha256);
+        net_send_line(c, line);
+    }
+
+    net_send_line(c, "RES_MANIFEST_END");
+}
+
+static int res_tx_begin_key(DdzServer* s, NetConn* c, DdzResTx* tx, const char* key)
+{
+    const DdzResEntry* e;
+    unsigned char* copy = NULL;
+    char line[DDZ_LINE_MAX];
+
+    if (!s || !c || !tx || !key || !s->res_store) return -1;
+
+    e = ddz_res_store_find(s->res_store, key);
+    if (!e || (s->res_policy == DDZ_RES_POLICY_NONE && e->scope == DDZ_RES_SCOPE_THEME)) {
+        send_conn_err(c, DDZ_ERR_RES_NOT_FOUND);
+        return 0;
+    }
+
+    if (e->size > 0u) {
+        copy = (unsigned char*)malloc((size_t)e->size);
+        if (!copy) {
+            send_conn_err(c, DDZ_ERR_INTERNAL);
+            return 0;
+        }
+        memcpy(copy, e->data, (size_t)e->size);
+    }
+
+    free(tx->buf);
+    tx->buf = copy;
+    tx->size = (size_t)e->size;
+    tx->offset = 0u;
+    tx->active = 1;
+    snprintf(tx->key, sizeof(tx->key), "%s", e->key);
+
+    snprintf(line, sizeof(line), "RES_BEGIN %s %llu %s",
+             e->key, (unsigned long long)e->size, e->sha256);
+    if (net_send_line(c, line) != 0) {
+        free(tx->buf);
+        tx->buf = NULL;
+        tx->active = 0;
+        tx->size = 0u;
+        tx->offset = 0u;
+        tx->key[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+static int pump_res_tx(DdzServer* s, NetConn* c, DdzResTx* tx, DWORD* since_ptr)
+{
+    if (!s || !c || !tx) return 0;
+
+    while (tx->active) {
+        int before = net_out_pending_bytes(c);
+        if (before > 0) {
+            int rem = net_send_pending(c);
+            if (rem < 0) return -1;
+            if (rem < before && since_ptr) {
+                *since_ptr = GetTickCount();
+            }
+        }
+        if (net_out_pending_bytes(c) >= DDZ_RES_TX_WINDOW_BYTES) {
+            break;
+        }
+
+        if (tx->offset < tx->size) {
+            size_t left = tx->size - tx->offset;
+            int chunk = (left > (size_t)DDZ_RES_TX_RAW_CHUNK) ? DDZ_RES_TX_RAW_CHUNK : (int)left;
+            char b64[DDZ_RES_CHUNK_B64_LEN + 4];
+            char line[DDZ_RES_LINE_MAX + 1];
+            int blen;
+
+            blen = ddz_b64_encode(tx->buf + tx->offset, chunk, b64, (int)sizeof(b64));
+            if (blen < 0) {
+                free(tx->buf);
+                tx->buf = NULL;
+                tx->active = 0;
+                return -1;
+            }
+            snprintf(line, sizeof(line), "RES_DATA %s %s", tx->key, b64);
+            if (net_send_line(c, line) != 0) {
+                return -1;
+            }
+            tx->offset += (size_t)chunk;
+            if (since_ptr) *since_ptr = GetTickCount();
+        } else {
+            char line[DDZ_LINE_MAX];
+            snprintf(line, sizeof(line), "RES_END %s", tx->key);
+            if (net_send_line(c, line) != 0) {
+                return -1;
+            }
+            free(tx->buf);
+            tx->buf = NULL;
+            tx->size = 0u;
+            tx->offset = 0u;
+            tx->active = 0;
+            tx->key[0] = '\0';
+            if (since_ptr) *since_ptr = GetTickCount();
+
+            while (!tx->active && tx->q_count > 0) {
+                char next_key[DDZ_RES_KEY_LEN];
+                snprintf(next_key, sizeof(next_key), "%s", tx->q[tx->q_head]);
+                tx->q_head = (tx->q_head + 1) % DDZ_RES_TX_QUEUE_CAP;
+                --tx->q_count;
+                if (res_tx_begin_key(s, c, tx, next_key) != 0) {
+                    return -1;
+                }
+                if (since_ptr) *since_ptr = GetTickCount();
+            }
+        }
+    }
+    return 0;
+}
+
+static int is_res_put_data_line(const char* line)
+{
+    const char* p = line;
+    if (!p) return 0;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (strncmp(p, "RES_PUT_DATA", 12) != 0) return 0;
+    return (p[12] == ' ' || p[12] == '\t' || p[12] == '\0') ? 1 : 0;
 }
 
 /* ------------------------------------------------------------- 解析 */
@@ -305,6 +523,67 @@ static int parse_int(const char* tok, int* out)
     if (!end || *end != '\0') return 0;
     *out = (int)v;
     return 1;
+}
+
+/* 严格解析 64 位整数：返回 1=成功，0=非数字，-1=溢出 */
+static int parse_i64_strict(const char* tok, int64_t* out)
+{
+    int neg = 0;
+    int64_t v = 0;
+    const char* p;
+    if (!tok || !*tok) return 0;
+    p = tok;
+    if (*p == '-') {
+        neg = 1;
+        ++p;
+        if (!*p) return 0;
+    }
+    while (*p) {
+        if (*p < '0' || *p > '9') return 0;
+        if (v > (INT64_MAX - 9) / 10) return -1;
+        v = v * 10 + (int64_t)(*p - '0');
+        ++p;
+    }
+    *out = neg ? -v : v;
+    return 1;
+}
+
+static int handle_res_get_cmd(DdzServer* s, NetConn* c, DdzResTx* tx,
+                              DWORD* since_ptr, char* p)
+{
+    char* key = next_tok(&p);
+    if (!key || !*key || next_tok(&p) != NULL) {
+        send_conn_err(c, DDZ_ERR_BAD_COMMAND);
+        return 0;
+    }
+    if (!ddz_res_key_is_valid(key)) {
+        send_conn_err(c, DDZ_ERR_RES_INVALID);
+        return 0;
+    }
+    if (since_ptr) *since_ptr = GetTickCount();
+
+    if (tx->active) {
+        if (tx->q_count >= DDZ_RES_TX_QUEUE_CAP) {
+            send_conn_err(c, DDZ_ERR_INTERNAL);
+            return 0;
+        }
+        {
+            int tail = (tx->q_head + tx->q_count) % DDZ_RES_TX_QUEUE_CAP;
+            snprintf(tx->q[tail], DDZ_RES_KEY_LEN, "%s", key);
+            ++tx->q_count;
+        }
+        return 0;
+    }
+
+    if (res_tx_begin_key(s, c, tx, key) != 0) {
+        return -1;
+    }
+    if (tx->active) {
+        if (pump_res_tx(s, c, tx, since_ptr) != 0) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------ 牌局驱动 */
@@ -569,27 +848,29 @@ static void format_room_line(DdzServer* s, char* buf, int cap)
         }
     }
 
-    snprintf(buf, (size_t)cap, "ROOM %d %d %d %d %d %d %s",
+    snprintf(buf, (size_t)cap, "ROOM %d %d %d %d %d %d %s %s",
              DDZ_PROTOCOL_VERSION, s->cfg.port, game_phase(s->game),
-             occupied, DDZ_NUM_SEATS, bots, host_nick);
+             occupied, DDZ_NUM_SEATS, bots, host_nick,
+             ddz_res_policy_to_str(s->res_policy));
 }
 
 static void close_pending(DdzServer* s, int slot)
 {
     if (!s || slot < 0 || slot >= DDZ_MAX_PENDING) return;
-    if (s->pending[slot]) {
-        net_close(s->pending[slot]);
-        s->pending[slot] = NULL;
+    res_tx_clear(&s->pending[slot].tx);
+    if (s->pending[slot].conn) {
+        net_close(s->pending[slot].conn);
+        s->pending[slot].conn = NULL;
     }
-    s->pending_since[slot] = 0;
+    s->pending[slot].since = 0u;
+    s->pending[slot].res_acked = 0;
+    s->pending[slot].res_ack_status = DDZ_RES_ACK_SKIP;
+    s->pending[slot].res_ack_manifest[0] = '\0';
 }
 
 static void send_pending_err(NetConn* c, int code)
 {
-    char buf[DDZ_LINE_MAX];
-    if (!c) return;
-    snprintf(buf, sizeof(buf), "ERR %d %s", code, err_text(code));
-    net_send_line(c, buf);
+    send_conn_err(c, code);
 }
 
 static void accept_new(DdzServer* s)
@@ -601,7 +882,7 @@ static void accept_new(DdzServer* s)
     if (!c) return;
 
     for (i = 0; i < DDZ_MAX_PENDING; ++i) {
-        if (!s->pending[i]) { slot = i; break; }
+        if (!s->pending[i].conn) { slot = i; break; }
     }
     if (slot < 0) {
         net_send_line(c, "ERR 1010 ROOM_FULL");
@@ -610,18 +891,17 @@ static void accept_new(DdzServer* s)
         return;
     }
 
-    s->pending[slot] = c;
-    s->pending_since[slot] = GetTickCount();
+    memset(&s->pending[slot], 0, sizeof(s->pending[slot]));
+    s->pending[slot].conn = c;
+    s->pending[slot].since = GetTickCount();
     vlog(s, "[room] pending slot %d connected", slot);
 }
 
 static void on_disconnect(DdzServer* s, int seat)
 {
     int was_joined = s->joined[seat];
-    char name[DDZ_NICK_LEN];
-
-    memcpy(name, s->nick[seat], sizeof(name));
-    name[DDZ_NICK_LEN - 1] = '\0';
+    char akey[DDZ_RES_KEY_LEN];
+    char pkey[DDZ_RES_KEY_LEN];
 
     if (s->conn[seat]) {
         net_close(s->conn[seat]);
@@ -630,13 +910,20 @@ static void on_disconnect(DdzServer* s, int seat)
     s->joined[seat] = 0;
     s->ready[seat] = 0;
     s->nick[seat][0] = '\0';
-    clear_avatar_rx(s, seat);
-    clear_avatar_stored(s, seat);
+    res_tx_clear(&s->seat_tx[seat]);
+    res_rx_clear(&s->seat_rx[seat]);
+
+    seat_avatar_key(seat, akey);
+    seat_profile_key(seat, pkey);
+    ddz_res_store_remove_dynamic(s->res_store, akey);
+    ddz_res_store_remove_dynamic(s->res_store, pkey);
 
     vlog(s, "[room] seat %d disconnected", seat);
 
     if (was_joined) {
         broadcast(s, "SEAT_LEAVE %d", seat);
+        broadcast(s, "RES_NOTIFY %s bmp DYNAMIC 0 -", akey);
+        broadcast(s, "RES_NOTIFY %s profile DYNAMIC 0 -", pkey);
     }
 
     if (game_phase(s->game) != DDZ_PHASE_WAITING) {
@@ -683,8 +970,9 @@ static void handle_line(DdzServer* s, int seat, char* line)
         strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
         s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
         s->joined[seat] = 1;
-        clear_avatar_rx(s, seat);
-        set_seat_avatar_default(s, seat);
+        res_rx_clear(&s->seat_rx[seat]);
+        set_seat_default_avatar_res(s, seat);
+        set_seat_profile_res(s, seat, "", s->nick[seat]);
 
         {
             char buf[DDZ_LINE_MAX];
@@ -695,11 +983,12 @@ static void handle_line(DdzServer* s, int seat, char* line)
                 if (k != seat && (s->joined[k] || s->is_bot[k])) {
                     snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
                     deliver(s, seat, buf);
-                    deliver_seat_avatar(s, seat, k);
+                    deliver_seat_dynamic_notifies(s, seat, k);
                 }
             }
         }
         broadcast(s, "SEAT %d %s", seat, s->nick[seat]);
+        broadcast_seat_dynamic_notifies(s, seat);
         check_start(s);
         return;
     }
@@ -716,8 +1005,26 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
+    if (strcmp(cmd, "RES_HELLO") == 0) {
+        if (next_tok(&p) != NULL) { send_err(s, seat, DDZ_ERR_BAD_COMMAND); return; }
+        send_res_manifest(s, s->conn[seat]);
+        return;
+    }
+
+    if (strcmp(cmd, "RES_GET") == 0) {
+        if (handle_res_get_cmd(s, s->conn[seat], &s->seat_tx[seat], NULL, p) != 0) {
+            on_disconnect(s, seat);
+        }
+        return;
+    }
+
     if (!s->joined[seat]) {
         send_err(s, seat, DDZ_ERR_NOT_JOINED);
+        return;
+    }
+
+    if (strcmp(cmd, "RES_ACK") == 0) {
+        send_err(s, seat, DDZ_ERR_BAD_PHASE);
         return;
     }
 
@@ -796,71 +1103,238 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
-    if (strcmp(cmd, "AVATAR_BEGIN") == 0) {
-        char* tok = next_tok(&p);
-        int total_len = 0;
-        if (!parse_int(tok, &total_len) || next_tok(&p) != NULL ||
-            total_len < 1 || total_len > DDZ_AVATAR_MAX_B64_LEN || (total_len % 4) != 0) {
+    if (strcmp(cmd, "RES_PUT_BEGIN") == 0) {
+        char* key = next_tok(&p);
+        char* size_tok = next_tok(&p);
+        char* sha_tok = next_tok(&p);
+        char own_avatar[DDZ_RES_KEY_LEN];
+        char own_profile[DDZ_RES_KEY_LEN];
+        int kind = DDZ_PUT_KIND_AVATAR;
+        int max_size = 0;
+        int64_t size_val = 0;
+        int parsed_rc;
+        int b64_exp = 0;
+        char* b64_buf = NULL;
+        DdzResRx* rx = &s->seat_rx[seat];
+
+        if (!key || !size_tok || !sha_tok || next_tok(&p) != NULL) {
+            res_rx_clear(rx);
             send_err(s, seat, DDZ_ERR_BAD_COMMAND);
             return;
         }
-        clear_avatar_rx(s, seat);
-        s->avatar_rx[seat] = (char*)malloc((size_t)total_len + 1u);
-        if (!s->avatar_rx[seat]) {
-            send_err(s, seat, DDZ_ERR_INTERNAL);
+
+        seat_avatar_key(seat, own_avatar);
+        seat_profile_key(seat, own_profile);
+        if (strcmp(key, own_avatar) == 0) {
+            kind = DDZ_PUT_KIND_AVATAR;
+            max_size = DDZ_AVATAR_MAX_RAW_BYTES;
+        } else if (strcmp(key, own_profile) == 0) {
+            kind = DDZ_PUT_KIND_PROFILE;
+            max_size = DDZ_PROFILE_MAX_BYTES;
+        } else {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
             return;
         }
-        s->avatar_rx[seat][0] = '\0';
-        s->avatar_rx_expected[seat] = total_len;
-        s->avatar_rx_len[seat] = 0;
-        s->avatar_rx_active[seat] = 1;
+
+        parsed_rc = parse_i64_strict(size_tok, &size_val);
+        if (parsed_rc == 0) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (parsed_rc < 0) {
+            res_rx_clear(rx);
+            send_err(s, seat, (size_tok[0] == '-') ? DDZ_ERR_RES_INVALID : DDZ_ERR_RES_TOO_LARGE);
+            return;
+        }
+        if (size_val < 0) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
+            return;
+        }
+        if (size_val > (int64_t)max_size || size_val > (int64_t)DDZ_RES_MAX_FILE_BYTES) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_TOO_LARGE);
+            return;
+        }
+
+        if (size_val == 0) {
+            if (strcmp(sha_tok, "-") != 0) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+        } else {
+            if (!ddz_sha256_is_valid_hex(sha_tok)) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+            b64_exp = ddz_b64_encoded_len((int)size_val);
+            if (b64_exp <= 0) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+            b64_buf = (char*)malloc((size_t)b64_exp + 1u);
+            if (!b64_buf) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_INTERNAL);
+                return;
+            }
+            b64_buf[0] = '\0';
+        }
+
+        res_rx_clear(rx);
+        rx->active = 1;
+        rx->kind = kind;
+        snprintf(rx->key, sizeof(rx->key), "%s", key);
+        rx->expected_size = (int)size_val;
+        snprintf(rx->expected_sha256, sizeof(rx->expected_sha256), "%s", sha_tok);
+        rx->b64_buf = b64_buf;
+        rx->b64_len = 0;
+        rx->b64_expected = b64_exp;
         return;
     }
 
-    if (strcmp(cmd, "AVATAR_DATA") == 0) {
+    if (strcmp(cmd, "RES_PUT_DATA") == 0) {
         char* chunk = next_tok(&p);
         int clen;
-        if (!s->avatar_rx_active[seat] || !chunk || !*chunk || next_tok(&p) != NULL) {
-            clear_avatar_rx(s, seat);
+        DdzResRx* rx = &s->seat_rx[seat];
+
+        if (!chunk || !*chunk || next_tok(&p) != NULL) {
+            res_rx_clear(rx);
             send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (!rx->active || rx->expected_size <= 0 || !rx->b64_buf) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
             return;
         }
         clen = (int)strlen(chunk);
-        if (!ddz_b64_is_valid_chunk(chunk, clen) ||
-            s->avatar_rx_len[seat] + clen > s->avatar_rx_expected[seat]) {
-            clear_avatar_rx(s, seat);
-            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+        if (clen <= 0 || clen > DDZ_RES_CHUNK_B64_LEN ||
+            !ddz_b64_is_valid_chunk(chunk, clen) ||
+            rx->b64_len + clen > rx->b64_expected) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
             return;
         }
-        memcpy(s->avatar_rx[seat] + s->avatar_rx_len[seat], chunk, (size_t)clen);
-        s->avatar_rx_len[seat] += clen;
-        s->avatar_rx[seat][s->avatar_rx_len[seat]] = '\0';
+        memcpy(rx->b64_buf + rx->b64_len, chunk, (size_t)clen);
+        rx->b64_len += clen;
+        rx->b64_buf[rx->b64_len] = '\0';
         return;
     }
 
-    if (strcmp(cmd, "AVATAR_END") == 0) {
-        int is_magic = 0;
-        if (next_tok(&p) != NULL ||
-            !s->avatar_rx_active[seat] ||
-            s->avatar_rx_len[seat] != s->avatar_rx_expected[seat] ||
-            !s->avatar_rx[seat]) {
-            clear_avatar_rx(s, seat);
+    if (strcmp(cmd, "RES_PUT_END") == 0) {
+        DdzResRx* rx = &s->seat_rx[seat];
+        const char* type_str;
+        char key_copy[DDZ_RES_KEY_LEN];
+
+        if (next_tok(&p) != NULL) {
+            res_rx_clear(rx);
             send_err(s, seat, DDZ_ERR_BAD_COMMAND);
             return;
         }
-        if (!ddz_avatar_validate_b64(s->avatar_rx[seat], s->avatar_rx_len[seat], &is_magic)) {
-            clear_avatar_rx(s, seat);
-            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+        if (!rx->active) {
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
             return;
         }
-        if (set_seat_avatar_b64(s, seat, s->avatar_rx[seat], s->avatar_rx_len[seat]) != 0) {
-            clear_avatar_rx(s, seat);
-            send_err(s, seat, DDZ_ERR_INTERNAL);
+
+        type_str = (rx->kind == DDZ_PUT_KIND_AVATAR) ? "bmp" : "profile";
+        snprintf(key_copy, sizeof(key_copy), "%s", rx->key);
+
+        if (rx->expected_size == 0) {
+            if (rx->b64_len != 0) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+            res_rx_clear(rx);
+            ddz_res_store_remove_dynamic(s->res_store, key_copy);
+            vlog(s, "[room] seat %d cleared %s", seat, key_copy);
+            broadcast(s, "RES_NOTIFY %s %s DYNAMIC 0 -", key_copy, type_str);
             return;
         }
-        clear_avatar_rx(s, seat);
-        vlog(s, "[room] seat %d avatar updated (%s)", seat, is_magic ? "default" : "bitmap");
-        broadcast_seat_avatar(s, seat);
+
+        if (!rx->b64_buf || rx->b64_len != rx->b64_expected) {
+            res_rx_clear(rx);
+            send_err(s, seat, DDZ_ERR_RES_INVALID);
+            return;
+        }
+
+        {
+            unsigned char* raw = (unsigned char*)malloc((size_t)rx->expected_size);
+            int dec_len;
+            char actual_hex[DDZ_RES_SHA256_HEX_LEN + 1];
+            char nick_parsed[DDZ_NICK_LEN];
+            int have_nick = 0;
+
+            if (!raw) {
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_INTERNAL);
+                return;
+            }
+
+            dec_len = ddz_b64_decode(rx->b64_buf, rx->b64_len, raw, rx->expected_size);
+            if (dec_len != rx->expected_size) {
+                free(raw);
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+
+            ddz_sha256_bytes_hex(raw, (size_t)dec_len, actual_hex);
+            if (strcmp(actual_hex, rx->expected_sha256) != 0) {
+                free(raw);
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_RES_INVALID);
+                return;
+            }
+
+            if (rx->kind == DDZ_PUT_KIND_AVATAR) {
+                int valid = ddz_avatar_is_magic_raw(raw, dec_len) ||
+                            ddz_avatar_validate_bmp(raw, dec_len, NULL, NULL, NULL);
+                if (!valid) {
+                    free(raw);
+                    res_rx_clear(rx);
+                    send_err(s, seat, DDZ_ERR_RES_INVALID);
+                    return;
+                }
+            } else {
+                char uid_parsed[DDZ_USER_ID_LEN];
+                nick_parsed[0] = '\0';
+                if (ddz_profile_parse((const char*)raw, dec_len,
+                                      uid_parsed, (int)sizeof(uid_parsed),
+                                      nick_parsed, (int)sizeof(nick_parsed)) != 0) {
+                    free(raw);
+                    res_rx_clear(rx);
+                    send_err(s, seat, DDZ_ERR_RES_INVALID);
+                    return;
+                }
+                if (nick_parsed[0] != '\0') have_nick = 1;
+            }
+
+            if (ddz_res_store_set_dynamic(s->res_store, key_copy, type_str, raw, dec_len) != 0) {
+                free(raw);
+                res_rx_clear(rx);
+                send_err(s, seat, DDZ_ERR_INTERNAL);
+                return;
+            }
+            free(raw);
+            res_rx_clear(rx);
+
+            if (have_nick) {
+                snprintf(s->nick[seat], DDZ_NICK_LEN, "%s", nick_parsed);
+            }
+
+            {
+                const DdzResEntry* e = ddz_res_store_find(s->res_store, key_copy);
+                vlog(s, "[room] seat %d updated %s (%d bytes)", seat, key_copy, dec_len);
+                if (e) broadcast_res_notify_entry(s, e);
+            }
+        }
         return;
     }
 
@@ -890,7 +1364,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
             send_err(s, seat, DDZ_ERR_BAD_PHASE);
             return;
         }
-        if (!ddz_messages_is_valid_id(msg_id)) {
+        if (!ddz_msg_catalog_is_valid_id(&s->msg_catalog, msg_id)) {
             send_err(s, seat, DDZ_ERR_BAD_MSG_ID);
             return;
         }
@@ -924,7 +1398,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
 
 static void handle_pending_line(DdzServer* s, int slot, char* line)
 {
-    NetConn* c = s->pending[slot];
+    NetConn* c = s->pending[slot].conn;
     char* p = line;
     char* cmd;
 
@@ -939,18 +1413,67 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
         format_room_line(s, buf, sizeof(buf));
         net_send_line(c, buf);
         net_send_pending(c);
-        s->pending_since[slot] = GetTickCount();
+        s->pending[slot].since = GetTickCount();
         return;
     }
 
     if (strcmp(cmd, "PING") == 0) {
         net_send_line(c, "PONG");
-        s->pending_since[slot] = GetTickCount();
+        s->pending[slot].since = GetTickCount();
         return;
     }
 
     if (strcmp(cmd, "QUIT") == 0) {
         close_pending(s, slot);
+        return;
+    }
+
+    if (strcmp(cmd, "RES_HELLO") == 0) {
+        if (next_tok(&p) != NULL) {
+            send_pending_err(c, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        send_res_manifest(s, c);
+        s->pending[slot].since = GetTickCount();
+        return;
+    }
+
+    if (strcmp(cmd, "RES_GET") == 0) {
+        if (handle_res_get_cmd(s, c, &s->pending[slot].tx, &s->pending[slot].since, p) != 0) {
+            close_pending(s, slot);
+        }
+        return;
+    }
+
+    if (strcmp(cmd, "RES_ACK") == 0) {
+        char* msha = next_tok(&p);
+        char* st_tok = next_tok(&p);
+        int ack_status = DDZ_RES_ACK_SKIP;
+
+        if (!msha || !st_tok || next_tok(&p) != NULL) {
+            send_pending_err(c, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (strcmp(msha, "-") != 0 && !ddz_sha256_is_valid_hex(msha)) {
+            send_pending_err(c, DDZ_ERR_RES_INVALID);
+            return;
+        }
+        if (strcmp(st_tok, "OK") == 0) {
+            ack_status = DDZ_RES_ACK_OK;
+        } else if (strcmp(st_tok, "PARTIAL") == 0) {
+            ack_status = DDZ_RES_ACK_PARTIAL;
+        } else if (strcmp(st_tok, "SKIP") == 0) {
+            ack_status = DDZ_RES_ACK_SKIP;
+        } else {
+            send_pending_err(c, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+
+        s->pending[slot].res_acked = 1;
+        s->pending[slot].res_ack_status = ack_status;
+        snprintf(s->pending[slot].res_ack_manifest,
+                 sizeof(s->pending[slot].res_ack_manifest), "%s", msha);
+        s->pending[slot].since = GetTickCount();
         return;
     }
 
@@ -964,6 +1487,18 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
             return;
         }
 
+        if (s->res_policy == DDZ_RES_POLICY_REQUIRED) {
+            const char* cur_manifest = ddz_res_store_manifest_sha256(s->res_store);
+            if (!s->pending[slot].res_acked ||
+                s->pending[slot].res_ack_status != DDZ_RES_ACK_OK ||
+                strcmp(s->pending[slot].res_ack_manifest, cur_manifest) != 0) {
+                send_pending_err(c, DDZ_ERR_RES_REQUIRED);
+                net_send_pending(c);
+                close_pending(s, slot);
+                return;
+            }
+        }
+
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             if (!s->conn[i] && !s->is_bot[i]) { seat = i; break; }
         }
@@ -974,15 +1509,18 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
             return;
         }
 
-        s->pending[slot] = NULL;
-        s->pending_since[slot] = 0;
+        res_tx_clear(&s->seat_tx[seat]);
+        s->seat_tx[seat] = s->pending[slot].tx;
+        memset(&s->pending[slot], 0, sizeof(s->pending[slot]));
+
         s->conn[seat] = c;
         s->joined[seat] = 1;
         s->ready[seat] = 0;
         strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
         s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
-        clear_avatar_rx(s, seat);
-        set_seat_avatar_default(s, seat);
+        res_rx_clear(&s->seat_rx[seat]);
+        set_seat_default_avatar_res(s, seat);
+        set_seat_profile_res(s, seat, "", s->nick[seat]);
 
         vlog(s, "[room] seat %d joined (%s)", seat, s->nick[seat]);
 
@@ -995,11 +1533,12 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
                 if (k != seat && (s->joined[k] || s->is_bot[k])) {
                     snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
                     deliver(s, seat, buf);
-                    deliver_seat_avatar(s, seat, k);
+                    deliver_seat_dynamic_notifies(s, seat, k);
                 }
             }
         }
         broadcast(s, "SEAT %d %s", seat, s->nick[seat]);
+        broadcast_seat_dynamic_notifies(s, seat);
         check_start(s);
         return;
     }
@@ -1009,24 +1548,31 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
 
 static void pump_pending(DdzServer* s, int slot)
 {
-    char line[DDZ_LINE_MAX + 1];
+    char line[DDZ_RES_LINE_MAX + 1];
 
     for (;;) {
         int r;
 
-        if (!s->pending[slot]) return;
+        if (!s->pending[slot].conn) return;
 
-        r = net_recv_line(s->pending[slot], line, sizeof(line));
+        r = net_recv_line(s->pending[slot].conn, line, (int)sizeof(line));
         if (r > 0) {
+            s->pending[slot].since = GetTickCount();
+            if (r > DDZ_LINE_MAX && !is_res_put_data_line(line)) {
+                send_pending_err(s->pending[slot].conn, DDZ_ERR_LINE_TOO_LONG);
+                net_send_pending(s->pending[slot].conn);
+                close_pending(s, slot);
+                return;
+            }
             vlog(s, "  recv p%d: %s", slot, line);
             handle_pending_line(s, slot, line);
-            if (!s->pending[slot]) return;
+            if (!s->pending[slot].conn) return;
             continue;
         }
         if (r == 0) return;
         if (r == -3) {
-            send_pending_err(s->pending[slot], DDZ_ERR_LINE_TOO_LONG);
-            net_send_pending(s->pending[slot]);
+            send_pending_err(s->pending[slot].conn, DDZ_ERR_LINE_TOO_LONG);
+            net_send_pending(s->pending[slot].conn);
             close_pending(s, slot);
             return;
         }
@@ -1065,17 +1611,23 @@ static void pump_udp(DdzServer* s)
 
 static void pump_conn(DdzServer* s, int seat)
 {
-    char line[DDZ_LINE_MAX + 1];
+    char line[DDZ_RES_LINE_MAX + 1];
 
     for (;;) {
         int r;
 
         if (!s->conn[seat]) return;
 
-        r = net_recv_line(s->conn[seat], line, sizeof(line));
+        r = net_recv_line(s->conn[seat], line, (int)sizeof(line));
         if (r > 0) {
-            if (strncmp(line, "AVATAR_DATA ", 12) == 0) {
-                vlog(s, "  recv %d: AVATAR_DATA (%d bytes)", seat, r);
+            if (r > DDZ_LINE_MAX && !is_res_put_data_line(line)) {
+                send_err(s, seat, DDZ_ERR_LINE_TOO_LONG);
+                net_send_pending(s->conn[seat]);
+                on_disconnect(s, seat);
+                return;
+            }
+            if (is_res_put_data_line(line)) {
+                vlog(s, "  recv %d: RES_PUT_DATA (%d bytes)", seat, r);
             } else {
                 vlog(s, "  recv %d: %s", seat, line);
             }
@@ -1105,6 +1657,7 @@ static void step(DdzServer* s)
     DWORD now;
     int i, j, rc;
     int has_buffered_in = 0;
+    int has_tx_ready = 0;
 
     FD_ZERO(&rd);
     FD_ZERO(&wr);
@@ -1118,27 +1671,39 @@ static void step(DdzServer* s)
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (!s->conn[i]) continue;
         if (net_has_input(s->conn[i])) has_buffered_in = 1;
+        if (s->seat_tx[i].active &&
+            net_out_pending_bytes(s->conn[i]) < DDZ_RES_TX_WINDOW_BYTES) {
+            has_tx_ready = 1;
+        }
         {
             intptr_t h = net_handle(s->conn[i]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
             FD_SET((SOCKET)h, &rd);
-            if (net_has_pending(s->conn[i])) FD_SET((SOCKET)h, &wr);
+            if (net_has_pending(s->conn[i]) || s->seat_tx[i].active) {
+                FD_SET((SOCKET)h, &wr);
+            }
         }
     }
 
     for (j = 0; j < DDZ_MAX_PENDING; ++j) {
-        if (!s->pending[j]) continue;
-        if (net_has_input(s->pending[j])) has_buffered_in = 1;
+        if (!s->pending[j].conn) continue;
+        if (net_has_input(s->pending[j].conn)) has_buffered_in = 1;
+        if (s->pending[j].tx.active &&
+            net_out_pending_bytes(s->pending[j].conn) < DDZ_RES_TX_WINDOW_BYTES) {
+            has_tx_ready = 1;
+        }
         {
-            intptr_t h = net_handle(s->pending[j]);
+            intptr_t h = net_handle(s->pending[j].conn);
             if (h == (intptr_t)INVALID_SOCKET) continue;
             FD_SET((SOCKET)h, &rd);
-            if (net_has_pending(s->pending[j])) FD_SET((SOCKET)h, &wr);
+            if (net_has_pending(s->pending[j].conn) || s->pending[j].tx.active) {
+                FD_SET((SOCKET)h, &wr);
+            }
         }
     }
 
     tv.tv_sec = 0;
-    tv.tv_usec = has_buffered_in ? 0 : 10000;   /* 10ms：足够跟手，也不会空转烧 CPU */
+    tv.tv_usec = (has_buffered_in || has_tx_ready) ? 0 : 10000;   /* 10ms：足够跟手，也不会空转烧 CPU */
     rc = select(0, &rd, &wr, NULL, &tv);
 
     if (rc >= 0) {
@@ -1159,10 +1724,10 @@ static void step(DdzServer* s)
         }
         for (j = 0; j < DDZ_MAX_PENDING; ++j) {
             intptr_t h;
-            if (!s->pending[j]) continue;
-            h = net_handle(s->pending[j]);
+            if (!s->pending[j].conn) continue;
+            h = net_handle(s->pending[j].conn);
             if (h == (intptr_t)INVALID_SOCKET) continue;
-            if ((rc > 0 && FD_ISSET((SOCKET)h, &rd)) || net_has_input(s->pending[j])) {
+            if ((rc > 0 && FD_ISSET((SOCKET)h, &rd)) || net_has_input(s->pending[j].conn)) {
                 pump_pending(s, j);
             }
         }
@@ -1170,18 +1735,43 @@ static void step(DdzServer* s)
 
     now = GetTickCount();
     for (j = 0; j < DDZ_MAX_PENDING; ++j) {
-        if (!s->pending[j]) continue;
-        if (net_has_pending(s->pending[j])) {
-            net_send_pending(s->pending[j]);
+        if (!s->pending[j].conn) continue;
+        if (net_has_pending(s->pending[j].conn)) {
+            int before = net_out_pending_bytes(s->pending[j].conn);
+            int rem = net_send_pending(s->pending[j].conn);
+            if (rem < 0) {
+                close_pending(s, j);
+                continue;
+            }
+            if (rem < before) {
+                s->pending[j].since = now;
+            }
         }
-        if ((DWORD)(now - s->pending_since[j]) >= DDZ_PENDING_TIMEOUT_MS) {
+        if (s->pending[j].tx.active) {
+            if (pump_res_tx(s, s->pending[j].conn, &s->pending[j].tx,
+                            &s->pending[j].since) != 0) {
+                close_pending(s, j);
+                continue;
+            }
+        }
+        if ((DWORD)(now - s->pending[j].since) >= DDZ_PENDING_TIMEOUT_MS) {
             close_pending(s, j);
         }
     }
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
-        if (s->conn[i] && net_has_pending(s->conn[i])) {
-            net_send_pending(s->conn[i]);
+        if (!s->conn[i]) continue;
+        if (net_has_pending(s->conn[i])) {
+            if (net_send_pending(s->conn[i]) < 0) {
+                on_disconnect(s, i);
+                continue;
+            }
+        }
+        if (s->seat_tx[i].active) {
+            if (pump_res_tx(s, s->conn[i], &s->seat_tx[i], NULL) != 0) {
+                on_disconnect(s, i);
+                continue;
+            }
         }
     }
 
@@ -1193,9 +1783,10 @@ static void step(DdzServer* s)
                     s->is_bot[i] = 1;
                     s->ready[i] = 1;
                     snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
-                    set_seat_avatar_default(s, i);
+                    set_seat_default_avatar_res(s, i);
+                    set_seat_profile_res(s, i, "", s->nick[i]);
                     broadcast(s, "SEAT %d %s", i, s->nick[i]);
-                    broadcast_seat_avatar(s, i);
+                    broadcast_seat_dynamic_notifies(s, i);
                 }
             }
         }
@@ -1222,6 +1813,42 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     if (s->cfg.port <= 0) s->cfg.port = DDZ_DEFAULT_PORT;
     if (s->cfg.bot_seats < 0) s->cfg.bot_seats = 0;
     if (s->cfg.bot_seats > 7) s->cfg.bot_seats = 7;
+    s->cfg.res_dir[DDZ_RES_PATH_MAX - 1] = '\0';
+
+    s->res_policy = s->cfg.res_policy;
+    if (s->res_policy < DDZ_RES_POLICY_NONE) s->res_policy = DDZ_RES_POLICY_NONE;
+    if (s->res_policy > DDZ_RES_POLICY_REQUIRED) s->res_policy = DDZ_RES_POLICY_REQUIRED;
+    s->cfg.res_policy = s->res_policy;
+
+    ddz_msg_catalog_init_default(&s->msg_catalog);
+    s->res_store = ddz_res_store_new();
+    if (!s->res_store) {
+        set_err("out of memory");
+        free(s);
+        net_shutdown();
+        return NULL;
+    }
+
+    if (s->cfg.res_dir[0] != '\0') {
+        char res_err[256];
+        DdzMessageCatalog* cat_out =
+            (s->res_policy != DDZ_RES_POLICY_NONE) ? &s->msg_catalog : NULL;
+        res_err[0] = '\0';
+        if (ddz_res_store_load_dir(s->res_store, s->cfg.res_dir, cat_out,
+                                   res_err, (int)sizeof(res_err)) != 0) {
+            if (s->res_policy == DDZ_RES_POLICY_REQUIRED) {
+                set_err(res_err[0] ? res_err : "failed to load required resource directory");
+                ddz_res_store_free(s->res_store);
+                free(s);
+                net_shutdown();
+                return NULL;
+            }
+            printf("[res] warning: failed to load resource dir '%s': %s\n",
+                   s->cfg.res_dir, res_err[0] ? res_err : "unknown error");
+            fflush(stdout);
+            ddz_msg_catalog_init_default(&s->msg_catalog);
+        }
+    }
 
     s->running = 0;
     s->fill_bots_req = 0;
@@ -1252,6 +1879,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     s->game = game_new(s->seed_used);
     if (!s->out || !s->game) {
         set_err("out of memory");
+        ddz_res_store_free(s->res_store);
         free(s->out);
         game_free(s->game);
         free(s);
@@ -1267,7 +1895,8 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         s->conn[i] = NULL;
         if (s->is_bot[i]) {
             snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
-            set_seat_avatar_default(s, i);
+            set_seat_default_avatar_res(s, i);
+            set_seat_profile_res(s, i, "", s->nick[i]);
         } else {
             s->nick[i][0] = '\0';
         }
@@ -1276,6 +1905,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     s->lst = net_listen(s->cfg.port);
     if (!s->lst) {
         set_err(net_last_error());
+        ddz_res_store_free(s->res_store);
         game_free(s->game);
         free(s->out);
         free(s);
@@ -1298,6 +1928,15 @@ int ddz_server_run(DdzServer* s)
     printf("ddz_server listening on %s:%d\n", ip, s->cfg.port);
     printf("  bots mask = %d, seed = %u%s\n",
                 s->cfg.bot_seats, s->seed_used, s->cfg.seed ? "" : " (time)");
+    printf("  res policy = %s", ddz_res_policy_to_str(s->res_policy));
+    if (s->cfg.res_dir[0] != '\0') {
+        int tcount = 0;
+        uint64_t tbytes = 0u;
+        ddz_res_store_theme_totals(s->res_store, &tcount, &tbytes);
+        printf(" (dir=%s, theme_items=%d, theme_bytes=%llu)",
+               s->cfg.res_dir, tcount, (unsigned long long)tbytes);
+    }
+    printf("\n");
     printf("  clients on this LAN connect to %s:%d\n", ip, s->cfg.port);
     printf("  waiting for players... (Ctrl+C to stop)\n");
     fflush(stdout);
@@ -1353,14 +1992,16 @@ void ddz_server_free(DdzServer* s)
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (s->conn[i]) { net_close(s->conn[i]); s->conn[i] = NULL; }
-        clear_avatar_rx(s, i);
-        clear_avatar_stored(s, i);
+        res_tx_clear(&s->seat_tx[i]);
+        res_rx_clear(&s->seat_rx[i]);
     }
     for (i = 0; i < DDZ_MAX_PENDING; ++i) {
         close_pending(s, i);
     }
     if (s->udp) { net_udp_close(s->udp); s->udp = NULL; }
     if (s->lst) { net_listener_free(s->lst); s->lst = NULL; }
+    ddz_res_store_free(s->res_store);
+    s->res_store = NULL;
     game_free(s->game);
     free(s->out);
     free(s);

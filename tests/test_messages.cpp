@@ -16,6 +16,7 @@
 
 #define TEST_MSG_PORT_1 19571
 #define TEST_MSG_PORT_2 19572
+#define TEST_MSG_PORT_3 19573
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -125,6 +126,17 @@ static int wait_cond_3(MsgSpy* sp, int (*pred)(const MsgSpy*), int timeout_ms)
         int i;
         for (i = 0; i < DDZ_NUM_SEATS; ++i) poll_msg_spy(&sp[i]);
         if (pred(sp)) return 1;
+        Sleep(5);
+    }
+    return 0;
+}
+
+static int wait_one_connected(MsgSpy* sp, int timeout_ms)
+{
+    DWORD t0 = GetTickCount();
+    while ((int)(GetTickCount() - t0) < timeout_ms) {
+        poll_msg_spy(sp);
+        if (sp->connected) return 1;
         Sleep(5);
     }
     return 0;
@@ -285,6 +297,7 @@ static void test_role_filtering_and_bidding(void)
         sp[i].turn = -1;
         check(ddz_client_connect(sp[i].cli, "127.0.0.1", TEST_MSG_PORT_2, nick) == 0,
               "client connects");
+        check(wait_one_connected(&sp[i], 3000) == 1, "client connected in seat order");
     }
     check(wait_cond_3(sp, all_connected, 3000) == 1, "all 3 clients connected");
     for (i = 0; i < DDZ_NUM_SEATS; ++i) ddz_client_ready(sp[i].cli);
@@ -412,17 +425,11 @@ static void test_role_filtering_and_bidding(void)
         Sleep(30);
     }
     sp[1].cli = ddz_client_new();
-    sp[2].cli = ddz_client_new();
     ddz_client_connect(sp[1].cli, "127.0.0.1", TEST_MSG_PORT_2, "FarmerA");
+    wait_one_connected(&sp[1], 3000);
+    sp[2].cli = ddz_client_new();
     ddz_client_connect(sp[2].cli, "127.0.0.1", TEST_MSG_PORT_2, "FarmerB");
-
-    t0 = GetTickCount();
-    while ((int)(GetTickCount() - t0) < 3000) {
-        poll_msg_spy(&sp[1]);
-        poll_msg_spy(&sp[2]);
-        if (sp[1].connected && sp[2].connected) break;
-        Sleep(5);
-    }
+    wait_one_connected(&sp[2], 3000);
     check(sp[1].connected && sp[2].connected, "both farmer clients joined");
 
     if (ll_raw) net_send_line(ll_raw, "READY");
@@ -516,6 +523,252 @@ static void test_role_filtering_and_bidding(void)
     ddz_server_free(srv);
 }
 
+static void msg_remove_dir_recursive(const char* dir)
+{
+    char pat[512];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+
+    if (!dir || !dir[0]) return;
+    snprintf(pat, sizeof(pat), "%s\\*", dir);
+    h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            char sub[512];
+            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+            snprintf(sub, sizeof(sub), "%s\\%s", dir, fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                msg_remove_dir_recursive(sub);
+            } else {
+                DeleteFileA(sub);
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryA(dir);
+}
+
+static void test_instance_catalog(void)
+{
+    DdzMessageCatalog cat;
+    int default_cnt = ddz_messages_count();
+    const DdzPresetMessage* p0 = ddz_messages_at(0);
+    int id = 0;
+    const char* text = NULL;
+    /* UTF-8 BOM + comments + CRLF + LF */
+    const char* custom_txt =
+        "\xEF\xBB\xBF"
+        "# custom room messages\r\n"
+        "\r\n"
+        "101\t\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE7\x9F\xAD\xE8\xAF\xAD\xE4\xB8\x80\r\n"
+        "  # indented comment\n"
+        "102\t\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE7\x9F\xAD\xE8\xAF\xAD\xE4\xBA\x8C\n";
+    const char* expect_101 = "\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE7\x9F\xAD\xE8\xAF\xAD\xE4\xB8\x80";
+    const char* expect_102 = "\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE7\x9F\xAD\xE8\xAF\xAD\xE4\xBA\x8C";
+
+    printf("[messages] DdzMessageCatalog default, BOM/CRLF/LF load & replacement semantics\n");
+
+    ddz_msg_catalog_init_default(&cat);
+    check(ddz_msg_catalog_count(&cat) == default_cnt,
+          "catalog init_default matches compile-time preset count");
+    check(ddz_msg_catalog_at(&cat, 0, &id, &text) == 1 &&
+          p0 != NULL && id == p0->id && text != NULL && strcmp(text, p0->text) == 0,
+          "catalog init_default entry 0 matches ddz_messages_at(0)");
+    check(ddz_msg_catalog_at(&cat, -1, &id, &text) == 0 &&
+          ddz_msg_catalog_at(&cat, default_cnt, &id, &text) == 0,
+          "catalog at() rejects out-of-range indices");
+    check(ddz_msg_catalog_is_valid_id(&cat, p0->id) == 1,
+          "catalog init_default validates default id");
+
+    /* Load custom UTF-8 BOM + CRLF/LF text -> completely replaces defaults */
+    check(ddz_msg_catalog_load_text(&cat, custom_txt, (int)strlen(custom_txt)) == 0,
+          "catalog load_text succeeds on UTF-8 BOM + CRLF/LF + comments");
+    check(ddz_msg_catalog_count(&cat) == 2, "custom catalog has exactly 2 entries");
+    check(ddz_msg_catalog_is_valid_id(&cat, 101) == 1 &&
+          ddz_msg_catalog_is_valid_id(&cat, 102) == 1,
+          "custom catalog recognizes new IDs 101 and 102");
+    check(ddz_msg_catalog_is_valid_id(&cat, p0->id) == 0,
+          "replacement semantics: removed default ID is no longer valid in custom catalog");
+    check(ddz_msg_catalog_text(&cat, 101) != NULL &&
+          strcmp(ddz_msg_catalog_text(&cat, 101), expect_101) == 0,
+          "custom catalog resolves ID 101 UTF-8 text");
+    check(ddz_msg_catalog_text(&cat, 102) != NULL &&
+          strcmp(ddz_msg_catalog_text(&cat, 102), expect_102) == 0,
+          "custom catalog resolves ID 102 UTF-8 text");
+    check(ddz_msg_catalog_text(&cat, p0->id) == NULL,
+          "custom catalog returns NULL for removed default ID");
+
+    /* Invalid inputs fail atomically without modifying existing catalog */
+    check(ddz_msg_catalog_load_text(&cat, "", 0) == -1, "empty text rejected");
+    check(ddz_msg_catalog_load_text(&cat, "# only comments\n\n", 17) == -1,
+          "comments-only text rejected");
+    check(ddz_msg_catalog_load_text(&cat, "101 no_tab_here\n", 16) == -1,
+          "missing tab separator rejected");
+    check(ddz_msg_catalog_load_text(&cat, "abc\tBadId\n", 10) == -1,
+          "non-numeric ID rejected");
+    check(ddz_msg_catalog_load_text(&cat, "0\tZeroId\n", 9) == -1,
+          "non-positive ID rejected");
+    check(ddz_msg_catalog_load_text(&cat, "101\tA\n101\tDup\n", 14) == -1,
+          "duplicate ID rejected");
+    check(ddz_msg_catalog_count(&cat) == 2 &&
+          ddz_msg_catalog_is_valid_id(&cat, 101) == 1 &&
+          ddz_msg_catalog_is_valid_id(&cat, 102) == 1,
+          "failed load_text leaves existing catalog completely unchanged");
+
+    /* Global compile-time preset table remains untouched */
+    check(ddz_messages_count() == default_cnt &&
+          ddz_messages_is_valid_id(p0->id) == 1 &&
+          ddz_messages_is_valid_id(101) == 0,
+          "global ddz_messages_* remains untouched after custom catalog load");
+}
+
+static void test_custom_messages_isolation(void)
+{
+    char res_dir[256];
+    char msg_path[320];
+    char cache_dir[256];
+    const char* file_content =
+        "\xEF\xBB\xBF"
+        "# room custom messages\r\n"
+        "101\t\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE6\xB6\x88\xE6\x81\xAF\xE4\xB8\x80\r\n"
+        "102\t\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE6\xB6\x88\xE6\x81\xAF\xE4\xBA\x8C\n";
+    const char* expect_101 = "\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE6\xB6\x88\xE6\x81\xAF\xE4\xB8\x80";
+    const char* expect_102 = "\xE8\x87\xAA\xE5\xAE\x9A\xE4\xB9\x89\xE6\xB6\x88\xE6\x81\xAF\xE4\xBA\x8C";
+    int default_cnt = ddz_messages_count();
+    const DdzPresetMessage* p0 = ddz_messages_at(0);
+    FILE* fp;
+    DdzServerConfig cfg;
+    DdzServer* srv = NULL;
+    MsgSpy sp[DDZ_NUM_SEATS];
+    int i;
+    DWORD t0;
+    char text_buf[DDZ_MSG_TEXT_CAP];
+    int got_id = 0;
+
+    printf("[messages] end-to-end custom messages.txt server/client isolation\n");
+
+    CreateDirectoryA("build", NULL);
+    snprintf(res_dir, sizeof(res_dir), "build\\test_msg_res_%lu",
+             (unsigned long)GetCurrentProcessId());
+    snprintf(cache_dir, sizeof(cache_dir), "build\\test_msg_cache_%lu",
+             (unsigned long)GetCurrentProcessId());
+    msg_remove_dir_recursive(res_dir);
+    msg_remove_dir_recursive(cache_dir);
+    check(CreateDirectoryA(res_dir, NULL) != 0, "create temp res_dir for messages.txt");
+
+    snprintf(msg_path, sizeof(msg_path), "%s\\messages.txt", res_dir);
+    fp = fopen(msg_path, "wb");
+    check(fp != NULL, "create temp messages.txt");
+    if (fp) {
+        fwrite(file_content, 1, strlen(file_content), fp);
+        fclose(fp);
+    }
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = TEST_MSG_PORT_3;
+    cfg.bot_seats = 0;
+    cfg.first_bidder = 0;
+    cfg.seed = 9090u;
+    cfg.bid_timeout_ms = -1;
+    cfg.play_timeout_ms = -1;
+    cfg.res_policy = DDZ_RES_POLICY_REQUIRED;
+    snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", res_dir);
+
+    srv = ddz_server_new(&cfg);
+    check(srv != NULL, "custom messages server created");
+    if (!srv) {
+        msg_remove_dir_recursive(res_dir);
+        msg_remove_dir_recursive(cache_dir);
+        return;
+    }
+    check(ddz_server_start_async(srv) == 0, "custom messages server started");
+    Sleep(30);
+
+    memset(sp, 0, sizeof(sp));
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        char nick[32];
+        snprintf(nick, sizeof(nick), "CustomP%d", i);
+        sp[i].cli = ddz_client_new();
+        sp[i].my_seat = -1;
+        sp[i].landlord = -1;
+        sp[i].turn = -1;
+        check(ddz_client_set_cache_dir(sp[i].cli, cache_dir) == 0,
+              "client sets isolated temp cache dir");
+        check(ddz_client_connect(sp[i].cli, "127.0.0.1", TEST_MSG_PORT_3, nick) == 0,
+              "client starts connect to custom messages server");
+        check(wait_one_connected(&sp[i], 5000) == 1,
+              "client downloaded messages.txt and joined in seat order");
+    }
+
+    check(wait_cond_3(sp, all_connected, 5000) == 1,
+          "all 3 clients downloaded messages.txt and joined");
+
+    /* Verify client-local catalog has custom entries while global defaults remain untouched */
+    check(ddz_client_msg_count(sp[0].cli) == 2, "client loaded 2 custom messages");
+    text_buf[0] = '\0';
+    check(ddz_client_msg_at(sp[0].cli, 0, &got_id, text_buf, (int)sizeof(text_buf)) == 1 &&
+          got_id == 101 && strcmp(text_buf, expect_101) == 0,
+          "ddz_client_msg_at(0) returns custom ID 101 and UTF-8 text");
+    text_buf[0] = '\0';
+    check(ddz_client_msg_text(sp[0].cli, 102, text_buf, (int)sizeof(text_buf)) > 0 &&
+          strcmp(text_buf, expect_102) == 0,
+          "ddz_client_msg_text(102) returns custom UTF-8 text");
+    check(ddz_client_msg_text(sp[0].cli, p0->id, text_buf, (int)sizeof(text_buf)) == 0,
+          "ddz_client_msg_text returns 0 for removed default ID");
+    check(ddz_messages_count() == default_cnt &&
+          ddz_messages_is_valid_id(p0->id) == 1 &&
+          ddz_messages_is_valid_id(101) == 0,
+          "global ddz_messages_* unaffected by client room custom catalog");
+
+    /* Enter BIDDING to exercise server authoritative validation of custom vs removed IDs */
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) ddz_client_ready(sp[i].cli);
+    check(wait_cond_3(sp, all_bidding, 3000) == 1, "all 3 clients entered BIDDING");
+
+    /* Sending removed default ID must be rejected with ERR 2006 BAD_MSG_ID */
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) reset_spy_events(&sp[i]);
+    check(ddz_client_send_msg(sp[0].cli, p0->id, DDZ_MSG_SCOPE_GLOBAL) == 0,
+          "send removed default msg_id to custom room");
+    t0 = GetTickCount();
+    while ((int)(GetTickCount() - t0) < 1500) {
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) poll_msg_spy(&sp[i]);
+        if (sp[0].err_count >= 1) break;
+        Sleep(5);
+    }
+    check(sp[0].err_count == 1 && sp[0].last_err == DDZ_ERR_BAD_MSG_ID,
+          "server with custom messages.txt rejects removed default ID with ERR 2006");
+    check(sp[0].msg_count == 0 && sp[1].msg_count == 0 && sp[2].msg_count == 0,
+          "rejected default ID broadcasts nothing");
+
+    /* Sending custom ID 101 must succeed and deliver custom text to all 3 clients */
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) reset_spy_events(&sp[i]);
+    check(ddz_client_send_msg(sp[1].cli, 101, DDZ_MSG_SCOPE_GLOBAL) == 0,
+          "send custom msg_id 101");
+    t0 = GetTickCount();
+    while ((int)(GetTickCount() - t0) < 1500) {
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) poll_msg_spy(&sp[i]);
+        if (sp[0].msg_count >= 1 && sp[1].msg_count >= 1 && sp[2].msg_count >= 1) break;
+        Sleep(5);
+    }
+    check(sp[0].msg_count == 1 && sp[1].msg_count == 1 && sp[2].msg_count == 1,
+          "all 3 clients receive custom msg_id 101");
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        check(sp[i].msg_seat[0] == 1 && sp[i].msg_id[0] == 101 &&
+              sp[i].msg_scope[0] == DDZ_MSG_SCOPE_GLOBAL &&
+              strcmp(sp[i].msg_text[0], expect_101) == 0,
+              "client DDZ_EV_MSG carries custom ID 101 and custom UTF-8 text");
+    }
+
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        ddz_client_free(sp[i].cli);
+        sp[i].cli = NULL;
+    }
+    ddz_server_stop(srv);
+    ddz_server_free(srv);
+
+    msg_remove_dir_recursive(res_dir);
+    msg_remove_dir_recursive(cache_dir);
+}
+
 int main(void)
 {
     if (net_init() != 0) {
@@ -524,8 +777,10 @@ int main(void)
     }
 
     test_preset_catalog();
+    test_instance_catalog();
     test_raw_validation();
     test_role_filtering_and_bidding();
+    test_custom_messages_isolation();
 
     net_shutdown();
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
