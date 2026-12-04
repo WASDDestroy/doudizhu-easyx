@@ -29,7 +29,14 @@ void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
 
     gs->center_banner_rect = ui_rect_make(cx - 250, 112, 500, 46);
     gs->center_action_rect = ui_rect_make(cx - 270, win_h - 228, 540, 52);
-    gs->timer_rect = ui_rect_make(cx - 24, win_h - 284, 48, 48);
+    {
+        int timer_y = win_h / 2 - 85;
+        int timer_min_y = gs->center_banner_rect.y + gs->center_banner_rect.h + 12;
+        int timer_max_y = win_h - 451;
+        if (timer_y > timer_max_y) timer_y = timer_max_y;
+        if (timer_y < timer_min_y) timer_y = timer_min_y;
+        gs->timer_rect = ui_rect_make(cx - 24, timer_y, 48, 48);
+    }
 
     gs->sort_btn_rect = ui_rect_make(18, win_h - 94, 108, 42);
     hand_x = 138;
