@@ -92,6 +92,8 @@ static void load_from_stream(FILE* fp, AppSettings* s)
             s->muted = atoi(val);
         } else if (strcmp(key, "anim_enabled") == 0) {
             s->anim_enabled = atoi(val);
+        } else if (strcmp(key, "show_quick_messages") == 0) {
+            s->show_quick_messages = atoi(val);
         } else if (strcmp(key, "fps_limit_idx") == 0) {
             s->fps_limit_idx = atoi(val);
         } else if (strcmp(key, "screen_mode") == 0) {
@@ -125,6 +127,7 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "sfx_volume=%d\n"
                  "muted=%d\n"
                  "anim_enabled=%d\n"
+                 "show_quick_messages=%d\n"
                  "fps_limit_idx=%d\n"
                  "screen_mode=%d\n"
                  "resolution_idx=%d\n"
@@ -136,6 +139,7 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  clean.sfx_volume,
                  clean.muted,
                  clean.anim_enabled,
+                 clean.show_quick_messages,
                  clean.fps_limit_idx,
                  clean.screen_mode,
                  clean.resolution_idx,
@@ -153,6 +157,7 @@ void settings_store_defaults(AppSettings* s)
     s->sfx_volume = 80;
     s->muted = 0;
     s->anim_enabled = 1;
+    s->show_quick_messages = 1;
     s->fps_limit_idx = 1;
     s->screen_mode = 0;
     s->resolution_idx = 0;
@@ -170,6 +175,7 @@ void settings_store_sanitize(AppSettings* s)
     s->sfx_volume = clamp_int(s->sfx_volume, 0, 100);
     s->muted = s->muted ? 1 : 0;
     s->anim_enabled = s->anim_enabled ? 1 : 0;
+    s->show_quick_messages = s->show_quick_messages ? 1 : 0;
     s->fps_limit_idx = clamp_int(s->fps_limit_idx, 0, 4);
     s->screen_mode = clamp_int(s->screen_mode, 0, 2);
     s->resolution_idx = clamp_int(s->resolution_idx, 0, DISPLAY_RESOLUTION_COUNT - 1);

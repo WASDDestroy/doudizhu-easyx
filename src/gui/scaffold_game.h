@@ -8,6 +8,7 @@ typedef struct {
     int    win_h;
     UiRect top_bar;
     UiRect btn_pause_rect;
+    UiRect btn_chat_rect;
     UiRect landlord_cards_rect;
 
     UiRect left_avatar_rect;

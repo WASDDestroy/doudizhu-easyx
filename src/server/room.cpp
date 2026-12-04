@@ -12,6 +12,7 @@
 #include "tcp.h"
 #include "avatar_codec.h"
 #include "game.h"
+#include "messages.h"
 #include "ddz_server.h"
 #include "ddz_bot.h"
 
@@ -101,6 +102,8 @@ static const char* err_text(int code)
     case DDZ_ERR_CANNOT_BEAT:    return "CANNOT_BEAT";
     case DDZ_ERR_MUST_BEAT:      return "MUST_BEAT";
     case DDZ_ERR_BAD_BID:        return "BAD_BID";
+    case DDZ_ERR_BAD_MSG_ID:     return "BAD_MSG_ID";
+    case DDZ_ERR_FORBIDDEN_SCOPE: return "FORBIDDEN_SCOPE";
     default:                     return "INTERNAL";
     }
 }
@@ -858,6 +861,61 @@ static void handle_line(DdzServer* s, int seat, char* line)
         clear_avatar_rx(s, seat);
         vlog(s, "[room] seat %d avatar updated (%s)", seat, is_magic ? "default" : "bitmap");
         broadcast_seat_avatar(s, seat);
+        return;
+    }
+
+    if (strcmp(cmd, "MSG") == 0) {
+        char* id_tok = next_tok(&p);
+        char* scope_tok = next_tok(&p);
+        int msg_id = 0;
+        int scope = DDZ_MSG_SCOPE_GLOBAL;
+        int ph, landlord, k;
+        char buf[DDZ_LINE_MAX];
+
+        if (!parse_int(id_tok, &msg_id) || !scope_tok || next_tok(&p) != NULL) {
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (strcmp(scope_tok, "GLOBAL") == 0) {
+            scope = DDZ_MSG_SCOPE_GLOBAL;
+        } else if (strcmp(scope_tok, "FARMERS") == 0) {
+            scope = DDZ_MSG_SCOPE_FARMERS;
+        } else {
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+
+        ph = game_phase(s->game);
+        if (ph != DDZ_PHASE_BIDDING && ph != DDZ_PHASE_PLAYING) {
+            send_err(s, seat, DDZ_ERR_BAD_PHASE);
+            return;
+        }
+        if (!ddz_messages_is_valid_id(msg_id)) {
+            send_err(s, seat, DDZ_ERR_BAD_MSG_ID);
+            return;
+        }
+
+        landlord = game_landlord(s->game);
+        if (scope == DDZ_MSG_SCOPE_FARMERS && (landlord < 0 || seat == landlord)) {
+            send_err(s, seat, DDZ_ERR_FORBIDDEN_SCOPE);
+            return;
+        }
+
+        snprintf(buf, sizeof(buf), "MSG %d %d %s",
+                 seat, msg_id,
+                 (scope == DDZ_MSG_SCOPE_FARMERS) ? "FARMERS" : "GLOBAL");
+        vlog(s, "[msg] seat %d id=%d scope=%s", seat, msg_id, scope_tok);
+        if (scope == DDZ_MSG_SCOPE_GLOBAL) {
+            for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+                deliver(s, k, buf);
+            }
+        } else {
+            for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+                if (k != landlord) {
+                    deliver(s, k, buf);
+                }
+            }
+        }
         return;
     }
 

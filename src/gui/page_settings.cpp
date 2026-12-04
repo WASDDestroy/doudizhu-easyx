@@ -13,15 +13,16 @@ enum {
     ID_SET_SFX        = 202,
     ID_SET_MUTE       = 203,
     ID_SET_ANIM       = 204,
-    ID_SET_FPS_LIMIT  = 205,
-    ID_SET_SCREEN     = 206,
-    ID_SET_MONITOR    = 207,
-    ID_SET_RESOLUTION  = 208,
-    ID_SET_UI_SCALE    = 209,
-    ID_SET_AVATAR_PICK = 210,
-    ID_SET_AVATAR_CLR  = 211,
-    ID_SET_BACK_MENU   = 212,
-    ID_SET_BACK_GAME   = 213
+    ID_SET_QUICK_MSG  = 205,
+    ID_SET_FPS_LIMIT  = 206,
+    ID_SET_SCREEN     = 207,
+    ID_SET_MONITOR    = 208,
+    ID_SET_RESOLUTION  = 209,
+    ID_SET_UI_SCALE    = 210,
+    ID_SET_AVATAR_PICK = 211,
+    ID_SET_AVATAR_CLR  = 212,
+    ID_SET_BACK_MENU   = 213,
+    ID_SET_BACK_GAME   = 214
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -331,7 +332,7 @@ static void settings_right_draw(const UiRect* r, void* user)
         UiRect title_r = ui_rect_make(video_box.x + pad18, video_box.y + ui_dp(12),
                                       video_box.w - pad18 * 2, ui_dp(28));
         int info_y = video_box.y + ui_dp(44);
-        int info_h = ui_dp(152);
+        int info_h = ui_dp(172);
         UiRect info_r = ui_rect_make(video_box.x + pad18, info_y,
                                      video_box.w - pad18 * 2, info_h);
         UiRenderState rs;
@@ -396,7 +397,8 @@ static void settings_right_draw(const UiRect* r, void* user)
                  L"窗口输出尺寸: %d x %d%ls\n"
                  L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)%ls\n"
                  L"帧率上限: %ls\n"
-                 L"界面动画开关: %ls",
+                 L"界面动画开关: %ls\n"
+                 L"对局短消息显示: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  mon_text,
                  mon_count,
@@ -413,7 +415,8 @@ static void settings_right_draw(const UiRect* r, void* user)
                  rs.logical_h,
                  scale_pending,
                  fps_text,
-                 ae ? L"开启" : L"关闭");
+                 ae ? L"开启" : L"关闭",
+                 app->settings.show_quick_messages ? L"开启" : L"关闭");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
 
         /* Schematic monitor preview */
@@ -492,6 +495,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     widget_checkbox_init(&ps->chk_mute, zero, L"全部静音", app->settings.muted);
     widget_checkbox_init(&ps->chk_anim, zero, L"开启界面动画",
                          app->settings.anim_enabled);
+    widget_checkbox_init(&ps->chk_quick_msg, zero, L"显示对局短消息",
+                         app->settings.show_quick_messages);
     widget_dropdown_init(&ps->dd_fps_limit, zero, L"帧率上限",
                          fps_opts, UI_FPS_LIMIT_COUNT, app->settings.fps_limit_idx);
     widget_dropdown_init(&ps->dd_screen_mode, zero, L"屏幕模式",
@@ -515,7 +520,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_slider(&ps->sc, ID_SET_MUSIC, &ps->sld_music, 44, 6);
     menu_scaffold_add_slider(&ps->sc, ID_SET_SFX, &ps->sld_sfx, 44, 6);
     menu_scaffold_add_checkbox(&ps->sc, ID_SET_MUTE, &ps->chk_mute, 30, 6);
-    menu_scaffold_add_checkbox(&ps->sc, ID_SET_ANIM, &ps->chk_anim, 30, 8);
+    menu_scaffold_add_checkbox(&ps->sc, ID_SET_ANIM, &ps->chk_anim, 30, 6);
+    menu_scaffold_add_checkbox(&ps->sc, ID_SET_QUICK_MSG, &ps->chk_quick_msg, 30, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_FPS_LIMIT, &ps->dd_fps_limit, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 50, 8);
@@ -559,6 +565,7 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->sld_sfx.value = clamp_range(app->settings.sfx_volume, 0, 100);
     ps->chk_mute.checked = app->settings.muted ? 1 : 0;
     ps->chk_anim.checked = app->settings.anim_enabled ? 1 : 0;
+    ps->chk_quick_msg.checked = app->settings.show_quick_messages ? 1 : 0;
     widget_anim_set_enabled(app->settings.anim_enabled);
     ps->dd_fps_limit.selected = clamp_range(app->settings.fps_limit_idx, 0, UI_FPS_LIMIT_COUNT - 1);
     ps->dd_fps_limit.expanded = 0;
@@ -661,6 +668,11 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
         case ID_SET_ANIM:
             app->settings.anim_enabled = ps->chk_anim.checked ? 1 : 0;
             widget_anim_set_enabled(app->settings.anim_enabled);
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
+            break;
+        case ID_SET_QUICK_MSG:
+            app->settings.show_quick_messages = ps->chk_quick_msg.checked ? 1 : 0;
             sound_play(SND_CLICK);
             settings_store_save(&app->settings);
             break;

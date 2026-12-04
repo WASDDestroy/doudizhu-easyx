@@ -50,18 +50,20 @@ enum {
     DDZ_EV_DISCONNECTED,  /* 连接已断 */
     DDZ_EV_INFO,          /* 调试信息，可忽略 */
     DDZ_EV_REMATCH_REQ,   /* seat = 发起再来一局申请的座位；text = 发起申请的用户昵称 */
-    DDZ_EV_AVATAR         /* seat = 更新头像的座位；value = 1 自定义位图 / 0 魔数回落默认头像 */
+    DDZ_EV_AVATAR,        /* seat = 更新头像的座位；value = 1 自定义位图 / 0 魔数回落默认头像 */
+    DDZ_EV_MSG            /* seat = 发送座位；value = 短消息 ID；scope = DDZ_MSG_SCOPE_xxx */
 };
 
 typedef struct {
     int  type;
     int  seat;                  /* 相关座位；无关为 -1 */
-    int  value;                 /* 叫分 / 底分 / 倍数 / 牌型 / 胜利方 / 错误码 */
+    int  value;                 /* 叫分 / 底分 / 倍数 / 牌型 / 胜利方 / 错误码 / 短消息 ID */
     int  lead;                  /* 仅 EV_TURN：1 = 首出 */
     int  last_seat;             /* 仅 EV_TURN */
     int  last_type;             /* 仅 EV_TURN */
     int  last_main;             /* 仅 EV_TURN */
     int  last_len;              /* 仅 EV_TURN */
+    int  scope;                 /* 仅 EV_MSG：DDZ_MSG_SCOPE_GLOBAL / DDZ_MSG_SCOPE_FARMERS */
     int  cards[DDZ_MAX_HAND];   /* 手牌 / 底牌 / 出的牌 / 三家张数 */
     int  ncards;
     char text[DDZ_TEXT_LEN];    /* 昵称或调试文本 */
@@ -96,6 +98,7 @@ int ddz_client_play(DdzClient* c, const int* cards, int n);
 int ddz_client_pass(DdzClient* c);
 int ddz_client_ping(DdzClient* c);
 int ddz_client_sync(DdzClient* c);
+int ddz_client_send_msg(DdzClient* c, int msg_id, int scope);
 
 /* --------------------------------------------------------------- 取事件 */
 

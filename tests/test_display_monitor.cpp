@@ -344,12 +344,15 @@ static void test_settings_roundtrip(void)
           "default fps_limit_idx is 1 (60 FPS)");
     check(s1.ui_scale_pct == 100,
           "default ui_scale_pct is 100");
+    check(s1.show_quick_messages == 1,
+          "default show_quick_messages is 1");
 
     s1.fps_limit_idx = 4;
     s1.screen_mode = 1;
     s1.resolution_idx = DISPLAY_RESOLUTION_COUNT - 1;
     s1.monitor_idx = 1;
     s1.ui_scale_pct = 135;
+    s1.show_quick_messages = 0;
     strncpy(s1.monitor_device, "\\\\.\\DISPLAY2", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
     s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
     strncpy(s1.avatar_path, "C:\\avatars\\hero_avatar.bmp", DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
@@ -365,6 +368,8 @@ static void test_settings_roundtrip(void)
           "screen_mode and max resolution_idx round-trip");
     check(s2.ui_scale_pct == 135,
           "ui_scale_pct round-trip");
+    check(s2.show_quick_messages == 0,
+          "show_quick_messages=0 round-trip");
     check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
           "monitor_idx and monitor_device round-trip");
     check(strcmp(s2.avatar_path, "C:\\avatars\\hero_avatar.bmp") == 0,
@@ -382,6 +387,8 @@ static void test_settings_roundtrip(void)
           "legacy settings default fps_limit_idx to 1");
     check(s2.ui_scale_pct == 100,
           "legacy settings default ui_scale_pct to 100");
+    check(s2.show_quick_messages == 1,
+          "legacy settings default show_quick_messages to 1");
     check(s2.monitor_idx == -1 && s2.monitor_device[0] == '\0',
           "legacy settings default to auto monitor");
     check(s2.screen_mode == 2 && s2.music_volume == 55,
@@ -433,6 +440,11 @@ static void test_settings_roundtrip(void)
     settings_store_sanitize(&s2);
     check(strcmp(s2.avatar_path, "C:\\avatars\\my.bmp") == 0,
           "sanitize strips CR/LF from avatar_path");
+
+    s2.show_quick_messages = 42;
+    settings_store_sanitize(&s2);
+    check(s2.show_quick_messages == 1,
+          "sanitize normalizes non-zero show_quick_messages to 1");
 
     remove(tmp_path);
     remove(legacy_path);

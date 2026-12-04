@@ -15,6 +15,7 @@
 #include "ddz_client.h"
 #include "ddz_rules.h"
 #include "ddz_bot.h"
+#include "messages.h"
 
 static DdzClient* g_cli;
 
@@ -161,6 +162,16 @@ static void handle(const DdzEvent* e, int* rounds_done, int want_rounds)
     case DDZ_EV_AVATAR:
         printf("[avatar] seat %d (%s)\n", e->seat, e->value ? "256x256 bitmap" : "default magic fallback");
         break;
+
+    case DDZ_EV_MSG: {
+        const char* txt = ddz_messages_text(e->value);
+        printf("[msg] seat %d (%s) #%d: %s\n",
+               e->seat,
+               (e->scope == DDZ_MSG_SCOPE_FARMERS) ? "FARMERS" : "GLOBAL",
+               e->value,
+               txt ? txt : "(unknown)");
+        break;
+    }
 
     default:
         break;

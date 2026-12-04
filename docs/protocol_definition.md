@@ -99,6 +99,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `AVATAR_DATA` | `AVATAR_DATA <b64_chunk>` | 上传头像 BASE64 分片（单片长度 `<= 440`，保证整行 `<= 512` 字节） |
 | `AVATAR_END` | `AVATAR_END` | 结束头像上传并提交校验，校验通过后服务端保存并向全体广播该座位头像 |
 | `PROBE` | `PROBE` | 局域网/房间状态探测（可在 `JOIN` 前通过 TCP 或向服务端端口发送 UDP 报文），不占用玩家席位，服务端回 `ROOM` |
+| `MSG` | `MSG <msg_id> <GLOBAL\|FARMERS>` | 对局中发送预设短消息；报文仅含指令、编译期预设短消息 ID 与可见对象（`GLOBAL` 全场可见，`FARMERS` 仅农民可见），不传正文文本 |
 | `PING` | `PING` | 心跳，服务端立即回 `PONG` |
 | `QUIT` | `QUIT` | 主动退出，服务端关闭连接 |
 
@@ -126,6 +127,7 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `AVATAR_BEGIN` | `AVATAR_BEGIN <seat> <total_b64_len>` | 新用户入座同步已有玩家头像 / 某座位更新或提交头像时 | 目标客户端 / 全体 |
 | `AVATAR_DATA` | `AVATAR_DATA <seat> <b64_chunk>` | 分片传输 `<seat>` 对应的头像 BASE64 数据 | 目标客户端 / 全体 |
 | `AVATAR_END` | `AVATAR_END <seat>` | `<seat>` 头像分片传输完成，接收方解码并更新头像 | 目标客户端 / 全体 |
+| `MSG` | `MSG <seat> <msg_id> <GLOBAL\|FARMERS>` | 某玩家发送合法预设短消息 | `GLOBAL`=全体；`FARMERS`=仅农民座位（绝不向地主客户端广播） |
 | `STATE` | `STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm> <ll>` | 回应 `SYNC` | 该客户端 |
 | `ERR` | `ERR <code> <TEXT>` | 请求被拒绝 | 该客户端 |
 | `PONG` | `PONG` | 回应 `PING` | 该客户端 |
@@ -212,6 +214,20 @@ STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm
   - 机器人座位（开房预设或 `ddz_server_fill_bots` 补位）同样初始化为 BASE64(`DDZ_DEFAULT_AVATAR`) 并广播对应的 `AVATAR_BEGIN/DATA/END`。
   - 玩家断开触发 `SEAT_LEAVE <seat>` 时，服务端与客户端同步清理该座位缓存的头像。
 
+**`MSG <msg_id> <GLOBAL|FARMERS>` / `MSG <seat> <msg_id> <GLOBAL|FARMERS>`（预设短消息）**：
+- **编译期共享数据源**：服务端与客户端在编译期从同一份预设数据源（`include/messages.h` + `src/messages.cpp`）载入全部短消息 ID 与对应文本。
+- **最小报文载荷**：上行 `MSG <msg_id> <GLOBAL|FARMERS>` 与下行 `MSG <seat> <msg_id> <GLOBAL|FARMERS>` 仅传递指令关键字、整数 `msg_id` 与 ASCII 可见范围标识（`GLOBAL` 或 `FARMERS`），绝不在线路上发送自定义或明文短消息正文；客户端收到 `MSG` 后按本地内置 `msg_id` 映射表渲染具体文本。
+- **服务端校验顺序**（任何错误均严格无副作用，且不重置出牌/叫分倒计时）：
+  1. 未 `JOIN` → `ERR 1003 NOT_JOINED`
+  2. 参数数量错误、`msg_id` 非整数，或可见范围不是严格大写的 `GLOBAL` / `FARMERS` → `ERR 1002 BAD_COMMAND`
+  3. 当前阶段不在 `{BIDDING, PLAYING}` → `ERR 1005 BAD_PHASE`
+  4. `msg_id` 不在编译期预设短消息表内 → `ERR 2006 BAD_MSG_ID`
+  5. 可见范围为 `FARMERS` 但当前尚未定地主（`landlord < 0`）或发送者即为地主（`seat == landlord`） → `ERR 2007 FORBIDDEN_SCOPE`
+- **角色广播过滤与客户端开关**：
+  - `GLOBAL`：向所有已连接座位（`0..2`）广播 `MSG <seat> <msg_id> GLOBAL`。
+  - `FARMERS`：仅向已连接的农民座位（`k != landlord`）广播 `MSG <seat> <msg_id> FARMERS`，**绝不向地主客户端发送**。
+  - 客户端可在本地设置关闭短消息显示，但服务端始终向有权限接收的客户端广播合法短消息，不感知也不依赖客户端的本地显示开关。
+
 ### 4.4 bot 席位
 
 - 启动时用 `--bots <mask>` 把某些座位设为 bot（`mask` 的 bit0/1/2 对应座位 0/1/2）。
@@ -287,6 +303,8 @@ OVER    ──三人再次 READY──→ START
 | 2003 | `CANNOT_BEAT` | 牌型合法但压不过上家 | 否 |
 | 2004 | `MUST_BEAT` | 首出必须出牌，不能 `PASS` | 否 |
 | 2005 | `BAD_BID` | 叫分不在 `{0,1,2,3}` 或不高于当前 `top` | 否 |
+| 2006 | `BAD_MSG_ID` | 预设短消息 ID 不存在 | 否 |
+| 2007 | `FORBIDDEN_SCOPE` | 无权向该可见范围发送短消息（如地主或未定地主时发送 `FARMERS`） | 否 |
 | 9001 | `INTERNAL` | 服务端内部错误 | 否 |
 
 ---
@@ -429,3 +447,4 @@ S→landlord  ERR 2004 MUST_BEAT
 | v1.4 | 新增服务端单回合超时自动推进：叫分默认 20s 自动不叫，出牌默认 30s 统一自动 `PASS`（首出超时广播 `PASSED` 并将首出权移交下一家，不自动出牌）；协议版本号仍为 `1` |
 | v1.5 | 新增再来一局申请广播 `REMATCH_REQ <seat> <nick>`：一局正常结束后收到玩家首次 `READY` 时，向除发起者外的其他客户端广播该消息；协议版本号仍为 `1` |
 | v1.6 | 新增分片头像同步指令 `AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END`：支持 256×256 无压缩 BMP 位图及无头像魔数 `DDZ_DEFAULT_AVATAR` 的 BASE64 传输与入座/更新广播；保持 `DDZ_LINE_MAX = 512` 与 `DDZ_PROTOCOL_VERSION = 1` |
+| v1.7 | 新增预设短消息指令 `MSG <msg_id> <GLOBAL\|FARMERS>` 与广播 `MSG <seat> <msg_id> <GLOBAL\|FARMERS>`：服务端与客户端编译期共享预设短消息表，服务端校验地主权限并过滤 `FARMERS` 广播（绝不发给地主），错误码新增 `2006 BAD_MSG_ID` 与 `2007 FORBIDDEN_SCOPE`；`DDZ_PROTOCOL_VERSION` 仍为 `1` |

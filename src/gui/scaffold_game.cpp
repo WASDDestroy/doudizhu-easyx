@@ -51,6 +51,7 @@ void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
         int ll_w = ui_dp(200);
         gs->top_bar = ui_rect_make(area_x, 0, area_w, ui_dp(80));
         gs->btn_pause_rect = ui_rect_make(area_x + pad18, ui_dp(14), ui_dp(108), ui_dp(36));
+        gs->btn_chat_rect = ui_rect_make(area_r - pad18 - ui_dp(116), ui_dp(14), ui_dp(116), ui_dp(36));
         gs->landlord_cards_rect = ui_rect_make(cx - ll_w / 2, ll_y, ll_w, ll_h);
 
         banner_y = ui_dp(82);
@@ -73,6 +74,7 @@ void game_scaffold_layout(GameScaffold* gs, int win_w, int win_h)
         int ll_w = ui_dp(220);
         gs->top_bar = ui_rect_make(area_x, 0, area_w, ui_dp(98));
         gs->btn_pause_rect = ui_rect_make(area_x + pad18, ui_dp(16), ui_dp(114), ui_dp(38));
+        gs->btn_chat_rect = ui_rect_make(area_r - pad18 - ui_dp(122), ui_dp(16), ui_dp(122), ui_dp(38));
         gs->landlord_cards_rect = ui_rect_make(cx - ll_w / 2, ui_dp(8), ll_w, ui_dp(86));
 
         banner_y = ui_dp(112);

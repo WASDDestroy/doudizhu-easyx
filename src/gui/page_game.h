@@ -4,7 +4,9 @@
 #include "app_state.h"
 #include "scaffold_game.h"
 #include "ddz_rules.h"
+#include "messages.h"
 #include "widgets/widget_button.h"
+#include "widgets/widget_checkbox.h"
 #include "widgets/widget_hand.h"
 #include "widgets/widget_avatar.h"
 #include "widgets/widget_timer.h"
@@ -43,6 +45,14 @@ typedef struct {
 } DealAnim;
 
 typedef struct {
+    int     active;
+    int     msg_id;
+    int     scope;
+    wchar_t text[128];
+    DWORD   expire_tick;
+} SeatChatBubble;
+
+typedef struct {
     GameScaffold gs;
     WidgetHand   hand;
     WidgetAvatar avatar_left;
@@ -53,7 +63,21 @@ typedef struct {
     WidgetHoverState pass_hover[DDZ_NUM_SEATS];
 
     WidgetButton btn_pause;
+    WidgetButton btn_chat;
     WidgetButton btn_sort;
+
+    /* Quick messages popover & seat bubbles */
+    int            chat_panel_open;
+    int            chat_scope;
+    int            chat_hover_idx;
+    int            chat_scroll;
+    UiRect         chat_panel_rect;
+    UiRect         chat_list_rect;
+    WidgetButton   btn_chat_close;
+    WidgetButton   btn_chat_scope_global;
+    WidgetButton   btn_chat_scope_farmers;
+    WidgetCheckbox chk_chat_display;
+    SeatChatBubble seat_chat[DDZ_NUM_SEATS];
 
     /* Pause menu & quit confirmation modal */
     int          pause_menu_open;

@@ -343,6 +343,8 @@ static const wchar_t* err_code_to_zh(int code)
     case DDZ_ERR_CANNOT_BEAT:    return L"压不过上家的牌";
     case DDZ_ERR_MUST_BEAT:      return L"首出时必须出牌";
     case DDZ_ERR_BAD_BID:        return L"叫分必须高于当前最高分";
+    case DDZ_ERR_BAD_MSG_ID:     return L"预设短消息不存在";
+    case DDZ_ERR_FORBIDDEN_SCOPE: return L"当前身份不能发送仅农民可见消息";
     default:                     return L"服务器内部错误";
     }
 }
@@ -353,6 +355,122 @@ static void show_toast(PageGame* pg, const wchar_t* msg)
     wcsncpy(pg->toast_msg, msg, 127);
     pg->toast_msg[127] = L'\0';
     pg->toast_expire_tick = GetTickCount() + 2600;
+}
+
+static void clear_chat_bubbles(PageGame* pg)
+{
+    int i;
+    if (!pg) return;
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        pg->seat_chat[i].active = 0;
+        pg->seat_chat[i].msg_id = 0;
+        pg->seat_chat[i].scope = DDZ_MSG_SCOPE_GLOBAL;
+        pg->seat_chat[i].text[0] = L'\0';
+        pg->seat_chat[i].expire_tick = 0;
+    }
+}
+
+static int can_use_farmer_scope(const AppState* app)
+{
+    int phase, ll, me;
+    if (!app || !app->client) return 0;
+    phase = ddz_client_phase(app->client);
+    ll = ddz_client_landlord(app->client);
+    me = ddz_client_my_seat(app->client);
+    if (phase != DDZ_PHASE_PLAYING) return 0;
+    if (ll < 0 || me < 0 || me == ll) return 0;
+    return 1;
+}
+
+static void chat_list_metrics(const PageGame* pg, int* out_row_h, int* out_gap,
+                              int* out_vis_rows, int* out_max_scroll)
+{
+    int row_h = ui_dp(34);
+    int gap = ui_dp(4);
+    int step = row_h + gap;
+    int vis = 1;
+    int total = ddz_messages_count();
+    int max_sc;
+    if (pg && pg->chat_list_rect.h > 0 && step > 0) {
+        vis = (pg->chat_list_rect.h + gap) / step;
+        if (vis < 1) vis = 1;
+    }
+    max_sc = total - vis;
+    if (max_sc < 0) max_sc = 0;
+    if (out_row_h) *out_row_h = row_h;
+    if (out_gap) *out_gap = gap;
+    if (out_vis_rows) *out_vis_rows = vis;
+    if (out_max_scroll) *out_max_scroll = max_sc;
+}
+
+static UiRect chat_list_item_rect(const PageGame* pg, int vis_idx, int row_h, int gap)
+{
+    return ui_rect_make(pg->chat_list_rect.x,
+                        pg->chat_list_rect.y + vis_idx * (row_h + gap),
+                        pg->chat_list_rect.w,
+                        row_h);
+}
+
+static void layout_chat_panel(PageGame* pg)
+{
+    int pw = ui_dp(360);
+    int max_pw;
+    int px, py;
+    int pad14 = ui_dp(14);
+    int header_h = ui_dp(42);
+    int scope_h = ui_dp(34);
+    int hint_h = ui_dp(20);
+    int bottom_h = ui_dp(34);
+    int row_h = ui_dp(34);
+    int gap = ui_dp(4);
+    int total_msgs = ddz_messages_count();
+    int want_rows = (total_msgs < 7) ? total_msgs : 7;
+    int list_h;
+    int ph, max_ph;
+    int btn_w;
+    int max_sc = 0;
+
+    if (!pg) return;
+    max_pw = pg->gs.win_w - ui_dp(24);
+    if (pw > max_pw) pw = max_pw;
+    if (pw < ui_dp(240)) pw = ui_dp(240);
+
+    px = pg->gs.btn_chat_rect.x + pg->gs.btn_chat_rect.w - pw;
+    if (px < ui_dp(12)) px = ui_dp(12);
+    py = pg->gs.btn_chat_rect.y + pg->gs.btn_chat_rect.h + ui_dp(8);
+
+    max_ph = pg->gs.win_h - py - ui_dp(16);
+    if (want_rows < 1) want_rows = 1;
+    list_h = want_rows * row_h + (want_rows - 1) * gap;
+    ph = header_h + scope_h + hint_h + list_h + bottom_h + ui_dp(38);
+    if (ph > max_ph) ph = max_ph;
+    if (ph < ui_dp(220)) ph = ui_dp(220);
+
+    pg->chat_panel_rect = ui_rect_make(px, py, pw, ph);
+    pg->btn_chat_close.rect = ui_rect_make(px + pw - pad14 - ui_dp(28),
+                                           py + ui_dp(8), ui_dp(28), ui_dp(28));
+
+    btn_w = (pw - pad14 * 2 - ui_dp(10)) / 2;
+    pg->btn_chat_scope_global.rect = ui_rect_make(px + pad14, py + header_h + ui_dp(4),
+                                                  btn_w, scope_h);
+    pg->btn_chat_scope_farmers.rect = ui_rect_make(px + pad14 + btn_w + ui_dp(10),
+                                                   py + header_h + ui_dp(4),
+                                                   btn_w, scope_h);
+
+    {
+        int list_y = py + header_h + ui_dp(4) + scope_h + ui_dp(4) + hint_h + ui_dp(4);
+        int list_bot = py + ph - ui_dp(10) - bottom_h - ui_dp(6);
+        int lh = list_bot - list_y;
+        if (lh < row_h) lh = row_h;
+        pg->chat_list_rect = ui_rect_make(px + pad14, list_y, pw - pad14 * 2, lh);
+        pg->chk_chat_display.rect = ui_rect_make(px + pad14,
+                                                 py + ph - ui_dp(10) - bottom_h,
+                                                 pw - pad14 * 2, bottom_h);
+    }
+
+    chat_list_metrics(pg, NULL, NULL, NULL, &max_sc);
+    if (pg->chat_scroll > max_sc) pg->chat_scroll = max_sc;
+    if (pg->chat_scroll < 0) pg->chat_scroll = 0;
 }
 
 static void clear_rematch_requests(PageGame* pg)
@@ -460,6 +578,12 @@ static void reset_table_interaction_states(PageGame* pg)
     int i;
     if (!pg) return;
     reset_button_interaction(&pg->btn_pause);
+    reset_button_interaction(&pg->btn_chat);
+    reset_button_interaction(&pg->btn_chat_close);
+    reset_button_interaction(&pg->btn_chat_scope_global);
+    reset_button_interaction(&pg->btn_chat_scope_farmers);
+    widget_hover_reset(&pg->chk_chat_display.hover);
+    pg->chat_hover_idx = -1;
     reset_button_interaction(&pg->btn_sort);
     reset_button_interaction(&pg->btn_ready);
     reset_button_interaction(&pg->btn_fill_bots);
@@ -486,6 +610,7 @@ static void open_pause_menu(PageGame* pg)
     if (!pg) return;
     pg->pause_menu_open = 1;
     pg->quit_confirm_open = 0;
+    pg->chat_panel_open = 0;
     reset_table_interaction_states(pg);
     reset_pause_button_states(pg);
 }
@@ -566,6 +691,11 @@ static void reset_table_state(PageGame* pg)
     widget_hover_reset(&pg->banner_hover);
     pg->pause_menu_open = 0;
     pg->quit_confirm_open = 0;
+    pg->chat_panel_open = 0;
+    pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+    pg->chat_hover_idx = -1;
+    pg->chat_scroll = 0;
+    clear_chat_bubbles(pg);
     pg->toast_msg[0] = L'\0';
     pg->toast_expire_tick = 0;
     clear_rematch_requests(pg);
@@ -653,6 +783,15 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
     widget_timer_init(&pg->timer, pg->gs.timer_rect);
 
     widget_button_init(&pg->btn_pause, pg->gs.btn_pause_rect, L"暂停", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_chat, pg->gs.btn_chat_rect, L"短消息", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_chat_close, ui_rect_make(0, 0, 28, 28), L"×",
+                       WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&pg->btn_chat_scope_global, ui_rect_make(0, 0, 140, 34), L"全局可见",
+                       WIDGET_BTN_STYLE_PRIMARY);
+    widget_button_init(&pg->btn_chat_scope_farmers, ui_rect_make(0, 0, 140, 34), L"仅农民可见",
+                       WIDGET_BTN_STYLE_NEUTRAL);
+    widget_checkbox_init(&pg->chk_chat_display, ui_rect_make(0, 0, 280, 32),
+                         L"显示对局短消息", 1);
     widget_button_init(&pg->btn_sort, pg->gs.sort_btn_rect, L"一键理牌", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&pg->btn_pause_resume, ui_rect_make(0, 0, 348, 46), L"继续游戏",
                        WIDGET_BTN_STYLE_PRIMARY);
@@ -666,6 +805,7 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
                        WIDGET_BTN_STYLE_DANGER);
     layout_center_buttons(pg);
     layout_pause_modals(pg);
+    layout_chat_panel(pg);
     reset_table_state(pg);
 }
 
@@ -680,9 +820,11 @@ void page_game_layout(PageGame* pg, int win_w, int win_h)
     pg->avatar_self.rect = pg->gs.self_avatar_rect;
     pg->timer.rect = pg->gs.timer_rect;
     pg->btn_pause.rect = pg->gs.btn_pause_rect;
+    pg->btn_chat.rect = pg->gs.btn_chat_rect;
     pg->btn_sort.rect = pg->gs.sort_btn_rect;
     layout_center_buttons(pg);
     layout_pause_modals(pg);
+    layout_chat_panel(pg);
 }
 
 static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_mask,
@@ -930,6 +1072,11 @@ void page_game_stop(PageGame* pg, AppState* app)
         pg->join_in_progress = 0;
         pg->pause_menu_open = 0;
         pg->quit_confirm_open = 0;
+        pg->chat_panel_open = 0;
+        pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+        pg->chat_hover_idx = -1;
+        pg->chat_scroll = 0;
+        clear_chat_bubbles(pg);
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
         widget_timer_stop(&pg->timer);
@@ -946,6 +1093,7 @@ void page_game_on_return_from_settings(PageGame* pg)
     if (!pg) return;
     pg->pause_menu_open = 0;
     pg->quit_confirm_open = 0;
+    pg->chat_panel_open = 0;
     reset_pause_button_states(pg);
     reset_table_interaction_states(pg);
 }
@@ -996,6 +1144,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
             pg->seat_occupied[e->seat] = 0;
             pg->seat_avatar_synced[e->seat] = 0;
             pg->seat_names[e->seat][0] = L'\0';
+            pg->seat_chat[e->seat].active = 0;
             avatar_gui_clear_seat(e->seat);
             remove_rematch_request_seat(pg, e->seat);
         }
@@ -1006,6 +1155,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
 
     case DDZ_EV_START:
         clear_rematch_requests(pg);
+        clear_chat_bubbles(pg);
+        pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
         pg->round_over = 0;
         pg->ready_sent = 0;
         pg->btn_ready.enabled = 1;
@@ -1081,6 +1232,7 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_LANDLORD:
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
+        pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
         sound_play(SND_LANDLORD);
         pg->has_landlord_cards = 1;
         for (i = 0; i < 3; ++i) {
@@ -1102,6 +1254,8 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_REDEAL:
         pg->has_landlord_cards = 0;
         pg->top_bid = 0;
+        clear_chat_bubbles(pg);
+        pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
             pg->seat_action[i] = 0;
             pg->seat_played_n[i] = 0;
@@ -1221,6 +1375,9 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         cancel_deal_anim(pg);
         pg->pending_deal_anim = 0;
         clear_rematch_requests(pg);
+        clear_chat_bubbles(pg);
+        pg->chat_panel_open = 0;
+        pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
         pg->disconnected = 1;
         widget_timer_stop(&pg->timer);
         wcsncpy(pg->status_banner, L"连接已断开，请返回主菜单", 127);
@@ -1269,6 +1426,24 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         }
         break;
 
+    case DDZ_EV_MSG:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS &&
+            app->settings.show_quick_messages) {
+            const char* utf8 = ddz_messages_text(e->value);
+            SeatChatBubble* sb = &pg->seat_chat[e->seat];
+            sb->active = 1;
+            sb->msg_id = e->value;
+            sb->scope = e->scope;
+            if (utf8 && utf8[0] != '\0') {
+                ui_utf8_to_wide(utf8, sb->text, 128);
+            } else {
+                swprintf(sb->text, 128, L"[消息 #%d]", e->value);
+            }
+            sb->expire_tick = GetTickCount() + 4500u;
+            sound_play(SND_SELECT);
+        }
+        break;
+
     default:
         break;
     }
@@ -1289,6 +1464,18 @@ void page_game_update(PageGame* pg, AppState* app)
 
     if (pg->toast_msg[0] != L'\0' && GetTickCount() >= pg->toast_expire_tick) {
         pg->toast_msg[0] = L'\0';
+    }
+
+    {
+        DWORD now_tick = GetTickCount();
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            if (pg->seat_chat[i].active) {
+                if (!app->settings.show_quick_messages ||
+                    (int)(now_tick - pg->seat_chat[i].expire_tick) >= 0) {
+                    pg->seat_chat[i].active = 0;
+                }
+            }
+        }
     }
 
     if (!app->client) return;
@@ -1343,6 +1530,10 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
             sound_play(SND_RESUME);
             pg->pause_menu_open = 0;
             reset_pause_button_states(pg);
+        } else if (pg->chat_panel_open) {
+            sound_play(SND_CLICK);
+            pg->chat_panel_open = 0;
+            pg->chat_hover_idx = -1;
         } else {
             sound_play(SND_PAUSE);
             open_pause_menu(pg);
@@ -1383,14 +1574,149 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         return GAME_ACT_NONE;
     }
 
-    /* 游戏内按 M 快速静音/恢复 */
+    /* 游戏内按 M 快速静音/恢复，按 C 打开/关闭短消息面板 */
     if (msg->message == WM_KEYDOWN && (msg->vkcode == 'M' || msg->vkcode == 'm')) {
         toggle_mute(pg, app);
+        return GAME_ACT_NONE;
+    }
+    if (msg->message == WM_KEYDOWN && (msg->vkcode == 'C' || msg->vkcode == 'c')) {
+        sound_play(SND_CLICK);
+        pg->chat_panel_open = pg->chat_panel_open ? 0 : 1;
+        pg->chat_hover_idx = -1;
+        pg->chat_scroll = 0;
+        pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
+        if (!can_use_farmer_scope(app)) {
+            pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+        }
         return GAME_ACT_NONE;
     }
     if (widget_button_handle(&pg->btn_pause, msg)) {
         sound_play(SND_PAUSE);
         open_pause_menu(pg);
+        return GAME_ACT_NONE;
+    }
+    if (widget_button_handle(&pg->btn_chat, msg)) {
+        sound_play(SND_CLICK);
+        pg->chat_panel_open = pg->chat_panel_open ? 0 : 1;
+        pg->chat_hover_idx = -1;
+        pg->chat_scroll = 0;
+        pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
+        if (!can_use_farmer_scope(app)) {
+            pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+        }
+        return GAME_ACT_NONE;
+    }
+
+    if (pg->chat_panel_open) {
+        int farmer_ok = can_use_farmer_scope(app);
+        int row_h = 0, gap = 0, vis_rows = 0, max_scroll = 0;
+        int total_msgs = ddz_messages_count();
+        int cur_phase = app->client ? ddz_client_phase(app->client) : DDZ_PHASE_WAITING;
+
+        pg->chk_chat_display.checked = app->settings.show_quick_messages ? 1 : 0;
+        pg->btn_chat_scope_farmers.enabled = farmer_ok;
+        if (!farmer_ok) {
+            pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+        }
+        widget_button_set_style(&pg->btn_chat_scope_global,
+            (pg->chat_scope == DDZ_MSG_SCOPE_GLOBAL) ? WIDGET_BTN_STYLE_PRIMARY : WIDGET_BTN_STYLE_NEUTRAL);
+        widget_button_set_style(&pg->btn_chat_scope_farmers,
+            (pg->chat_scope == DDZ_MSG_SCOPE_FARMERS) ? WIDGET_BTN_STYLE_PRIMARY : WIDGET_BTN_STYLE_NEUTRAL);
+
+        if (widget_button_handle(&pg->btn_chat_close, msg)) {
+            sound_play(SND_CLICK);
+            pg->chat_panel_open = 0;
+            pg->chat_hover_idx = -1;
+            return GAME_ACT_NONE;
+        }
+        if (widget_button_handle(&pg->btn_chat_scope_global, msg)) {
+            sound_play(SND_CLICK);
+            pg->chat_scope = DDZ_MSG_SCOPE_GLOBAL;
+            return GAME_ACT_NONE;
+        }
+        if (widget_button_handle(&pg->btn_chat_scope_farmers, msg)) {
+            if (farmer_ok) {
+                sound_play(SND_CLICK);
+                pg->chat_scope = DDZ_MSG_SCOPE_FARMERS;
+            } else {
+                sound_play(SND_ERROR);
+            }
+            return GAME_ACT_NONE;
+        }
+        if (widget_checkbox_handle(&pg->chk_chat_display, msg)) {
+            app->settings.show_quick_messages = pg->chk_chat_display.checked ? 1 : 0;
+            sound_play(SND_CLICK);
+            settings_store_save(&app->settings);
+            if (!app->settings.show_quick_messages) {
+                clear_chat_bubbles(pg);
+            }
+            show_toast(pg, app->settings.show_quick_messages
+                           ? L"已开启对局短消息显示"
+                           : L"已关闭对局短消息显示");
+            return GAME_ACT_NONE;
+        }
+
+        chat_list_metrics(pg, &row_h, &gap, &vis_rows, &max_scroll);
+        if (pg->chat_scroll > max_scroll) pg->chat_scroll = max_scroll;
+        if (pg->chat_scroll < 0) pg->chat_scroll = 0;
+
+        if (msg->message == WM_MOUSEWHEEL &&
+            ui_rect_contains(&pg->chat_panel_rect, msg->x, msg->y)) {
+            if (msg->wheel > 0) --pg->chat_scroll;
+            else if (msg->wheel < 0) ++pg->chat_scroll;
+            if (pg->chat_scroll < 0) pg->chat_scroll = 0;
+            if (pg->chat_scroll > max_scroll) pg->chat_scroll = max_scroll;
+            return GAME_ACT_NONE;
+        }
+
+        if (msg->message == WM_MOUSEMOVE) {
+            int i;
+            pg->chat_hover_idx = -1;
+            for (i = 0; i < vis_rows && (pg->chat_scroll + i) < total_msgs; ++i) {
+                UiRect rr = chat_list_item_rect(pg, i, row_h, gap);
+                if (ui_rect_contains(&rr, msg->x, msg->y)) {
+                    pg->chat_hover_idx = pg->chat_scroll + i;
+                    break;
+                }
+            }
+            return GAME_ACT_NONE;
+        }
+
+        if (msg->message == WM_LBUTTONDOWN &&
+            !ui_rect_contains(&pg->chat_panel_rect, msg->x, msg->y) &&
+            !ui_rect_contains(&pg->btn_chat.rect, msg->x, msg->y)) {
+            pg->chat_panel_open = 0;
+            pg->chat_hover_idx = -1;
+            return GAME_ACT_NONE;
+        }
+
+        if (msg->message == WM_LBUTTONUP) {
+            int i;
+            for (i = 0; i < vis_rows && (pg->chat_scroll + i) < total_msgs; ++i) {
+                UiRect rr = chat_list_item_rect(pg, i, row_h, gap);
+                if (ui_rect_contains(&rr, msg->x, msg->y)) {
+                    int idx = pg->chat_scroll + i;
+                    const DdzPresetMessage* pm = ddz_messages_at(idx);
+                    if (!pm) break;
+                    if (!app->client || pg->disconnected || pg->round_over ||
+                        (cur_phase != DDZ_PHASE_BIDDING && cur_phase != DDZ_PHASE_PLAYING)) {
+                        sound_play(SND_ERROR);
+                        show_toast(pg, L"对局开始后可发送短消息");
+                    } else {
+                        int send_scope = farmer_ok ? pg->chat_scope : DDZ_MSG_SCOPE_GLOBAL;
+                        if (ddz_client_send_msg(app->client, pm->id, send_scope) == 0) {
+                            sound_play(SND_CLICK);
+                            pg->chat_panel_open = 0;
+                            pg->chat_hover_idx = -1;
+                        } else {
+                            sound_play(SND_ERROR);
+                            show_toast(pg, L"发送短消息失败");
+                        }
+                    }
+                    return GAME_ACT_NONE;
+                }
+            }
+        }
         return GAME_ACT_NONE;
     }
 
@@ -1941,6 +2267,140 @@ static void draw_pause_overlay(const PageGame* pg, const AppState* app,
     }
 }
 
+static void draw_seat_chat_bubble(const SeatChatBubble* sb, const UiRect* avatar_r,
+                                  int align_right, int win_w, int win_h)
+{
+    int bw = ui_dp(250);
+    int bh = ui_dp(52);
+    int bx, by;
+    UiRect br, tr;
+    COLORREF fill_col, border_col, text_col;
+    wchar_t full_txt[160];
+
+    if (!sb || !sb->active || !avatar_r || sb->text[0] == L'\0') return;
+    if (bw > win_w - ui_dp(24)) bw = win_w - ui_dp(24);
+
+    if (align_right) {
+        bx = avatar_r->x + avatar_r->w - bw;
+    } else {
+        bx = avatar_r->x;
+    }
+    if (bx < ui_dp(12)) bx = ui_dp(12);
+    if (bx + bw > win_w - ui_dp(12)) bx = win_w - ui_dp(12) - bw;
+
+    by = avatar_r->y - bh - ui_dp(8);
+    if (by < ui_dp(10)) by = avatar_r->y + avatar_r->h + ui_dp(8);
+    if (by + bh > win_h - ui_dp(10)) by = win_h - ui_dp(10) - bh;
+
+    br = ui_rect_make(bx, by, bw, bh);
+    tr = ui_rect_make(bx + ui_dp(10), by + ui_dp(6), bw - ui_dp(20), bh - ui_dp(12));
+
+    if (sb->scope == DDZ_MSG_SCOPE_FARMERS) {
+        fill_col = RGB(20, 58, 42);
+        border_col = RGB(78, 198, 138);
+        text_col = RGB(218, 252, 232);
+        swprintf(full_txt, 160, L"[仅农民] %ls", sb->text);
+    } else {
+        fill_col = RGB(28, 42, 58);
+        border_col = UI_COL_ACCENT;
+        text_col = UI_COL_TEXT;
+        wcsncpy(full_txt, sb->text, 159);
+        full_txt[159] = L'\0';
+    }
+
+    ui_draw_panel_box(&br, fill_col, border_col, 12);
+    ui_draw_text_rect(&tr, full_txt, text_col, 14, 1,
+                      DT_LEFT | DT_VCENTER | DT_WORDBREAK);
+}
+
+static void draw_chat_popover(const PageGame* pg, const AppState* app)
+{
+    UiRect pr;
+    UiRect title_r;
+    UiRect hint_r;
+    int pad14 = ui_dp(14);
+    int farmer_ok;
+    int row_h = 0, gap = 0, vis_rows = 0, max_scroll = 0;
+    int total_msgs = ddz_messages_count();
+    int i;
+    const wchar_t* hint_txt;
+
+    if (!pg || !pg->chat_panel_open) return;
+
+    pr = pg->chat_panel_rect;
+    ui_draw_panel_box(&pr, UI_COL_PANEL, UI_COL_ACCENT, 14);
+
+    title_r = ui_rect_make(pr.x + pad14, pr.y + ui_dp(8),
+                           pr.w - pad14 * 2 - ui_dp(34), ui_dp(28));
+    ui_draw_text_rect(&title_r, L"快捷短消息", UI_COL_ACCENT, 18, 1,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    widget_button_draw(&pg->btn_chat_close);
+
+    farmer_ok = can_use_farmer_scope(app);
+    {
+        WidgetButton bg = pg->btn_chat_scope_global;
+        WidgetButton bf = pg->btn_chat_scope_farmers;
+        int eff_scope = farmer_ok ? pg->chat_scope : DDZ_MSG_SCOPE_GLOBAL;
+        bf.enabled = farmer_ok;
+        widget_button_set_style(&bg, (eff_scope == DDZ_MSG_SCOPE_GLOBAL)
+                 ? WIDGET_BTN_STYLE_PRIMARY : WIDGET_BTN_STYLE_NEUTRAL);
+        widget_button_set_style(&bf, (eff_scope == DDZ_MSG_SCOPE_FARMERS)
+                 ? WIDGET_BTN_STYLE_PRIMARY : WIDGET_BTN_STYLE_NEUTRAL);
+        widget_button_draw(&bg);
+        widget_button_draw(&bf);
+    }
+
+    hint_r = ui_rect_make(pr.x + pad14,
+                          pg->btn_chat_scope_global.rect.y + pg->btn_chat_scope_global.rect.h + ui_dp(4),
+                          pr.w - pad14 * 2, ui_dp(20));
+    if (!app || !app->client || pg->disconnected || pg->round_over ||
+        (ddz_client_phase(app->client) != DDZ_PHASE_BIDDING &&
+         ddz_client_phase(app->client) != DDZ_PHASE_PLAYING)) {
+        hint_txt = L"对局开始后可发送预设短消息";
+    } else if (farmer_ok) {
+        hint_txt = (pg->chat_scope == DDZ_MSG_SCOPE_FARMERS)
+                 ? L"当前范围：仅农民可见（地主收不到）"
+                 : L"当前范围：全局可见（所有玩家）";
+    } else {
+        hint_txt = (ddz_client_landlord(app->client) >= 0 &&
+                    ddz_client_my_seat(app->client) == ddz_client_landlord(app->client))
+                 ? L"地主身份仅可发送全局短消息"
+                 : L"定地主后农民可切换仅农民可见";
+    }
+    ui_draw_text_rect(&hint_r, hint_txt, UI_COL_TEXT_MUTED, 13, 0,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    chat_list_metrics(pg, &row_h, &gap, &vis_rows, &max_scroll);
+    (void)max_scroll;
+    for (i = 0; i < vis_rows && (pg->chat_scroll + i) < total_msgs; ++i) {
+        int idx = pg->chat_scroll + i;
+        const DdzPresetMessage* pm = ddz_messages_at(idx);
+        UiRect rr = chat_list_item_rect(pg, i, row_h, gap);
+        UiRect tr = ui_rect_make(rr.x + ui_dp(10), rr.y, rr.w - ui_dp(20), rr.h);
+        int hovered = (pg->chat_hover_idx == idx) ? 1 : 0;
+        wchar_t wline[128];
+        wchar_t wmsg[96];
+
+        if (!pm) continue;
+        ui_utf8_to_wide(pm->text, wmsg, 96);
+        swprintf(wline, 128, L"%d. %ls", pm->id, wmsg);
+
+        ui_draw_panel_box(&rr,
+                          hovered ? RGB(48, 68, 92) : UI_COL_PANEL_ALT,
+                          hovered ? UI_COL_ACCENT : UI_COL_BORDER,
+                          8);
+        ui_draw_text_rect(&tr, wline, hovered ? UI_COL_ACCENT_HOVER : UI_COL_TEXT,
+                          14, hovered,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    {
+        WidgetCheckbox chk = pg->chk_chat_display;
+        chk.checked = (app && app->settings.show_quick_messages) ? 1 : 0;
+        widget_checkbox_draw(&chk);
+    }
+}
+
 void page_game_draw(const PageGame* pg, const AppState* app)
 {
     DdzClient* cli;
@@ -1980,8 +2440,16 @@ void page_game_draw(const PageGame* pg, const AppState* app)
 
     game_scaffold_draw_table(&pg->gs);
 
-    /* Top-left pause button */
+    /* Top-left pause button & top-right quick-message button */
     widget_button_draw(&pg->btn_pause);
+    {
+        WidgetButton chat_btn = pg->btn_chat;
+        wcsncpy(chat_btn.label,
+                app->settings.show_quick_messages ? L"短消息" : L"短消息(关)",
+                63);
+        chat_btn.label[63] = L'\0';
+        widget_button_draw(&chat_btn);
+    }
 
     /* Top-center 3 landlord cards (always shown once landlord is decided) */
     {
@@ -2116,6 +2584,22 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         draw_deal_anim(pg, now);
     }
 
+    /* Quick-message speech bubbles above avatars */
+    if (!dealing && app->settings.show_quick_messages) {
+        if (left_seat >= 0 && left_seat < DDZ_NUM_SEATS) {
+            draw_seat_chat_bubble(&pg->seat_chat[left_seat], &pg->gs.left_avatar_rect,
+                                  0, pg->gs.win_w, pg->gs.win_h);
+        }
+        if (right_seat >= 0 && right_seat < DDZ_NUM_SEATS) {
+            draw_seat_chat_bubble(&pg->seat_chat[right_seat], &pg->gs.right_avatar_rect,
+                                  1, pg->gs.win_w, pg->gs.win_h);
+        }
+        if (my_seat >= 0 && my_seat < DDZ_NUM_SEATS) {
+            draw_seat_chat_bubble(&pg->seat_chat[my_seat], &pg->gs.self_avatar_rect,
+                                  1, pg->gs.win_w, pg->gs.win_h);
+        }
+    }
+
     /* Temporary toast banner */
     if (pg->toast_msg[0] != L'\0') {
         int cx = pg->gs.win_w / 2;
@@ -2131,6 +2615,11 @@ void page_game_draw(const PageGame* pg, const AppState* app)
         ui_draw_panel_box(&tr, RGB(46, 28, 32), UI_COL_ACCENT, 10);
         ui_draw_text_rect(&tr, pg->toast_msg, RGB(255, 240, 210), 16, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* Quick-message popover panel */
+    if (pg->chat_panel_open && !pg->pause_menu_open) {
+        draw_chat_popover(pg, app);
     }
 
     /* Pause menu modal & quit confirmation overlay */

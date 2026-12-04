@@ -88,6 +88,12 @@ typedef enum {
 #define DDZ_SIDE_FARMER     0
 #define DDZ_SIDE_LANDLORD   1
 
+/* ------------------------------------------------------------ 快捷短消息 */
+typedef enum {
+    DDZ_MSG_SCOPE_GLOBAL  = 0,
+    DDZ_MSG_SCOPE_FARMERS = 1
+} DdzMsgScope;
+
 /* ------------------------------------------------------------ 错误码 */
 #define DDZ_OK                    0
 
@@ -104,6 +110,8 @@ typedef enum {
 #define DDZ_ERR_CANNOT_BEAT       2003
 #define DDZ_ERR_MUST_BEAT         2004
 #define DDZ_ERR_BAD_BID           2005
+#define DDZ_ERR_BAD_MSG_ID        2006
+#define DDZ_ERR_FORBIDDEN_SCOPE   2007
 #define DDZ_ERR_INTERNAL          9001
 
 #endif /* DDZ_PROTOCOL_H */

@@ -21,6 +21,7 @@ typedef struct {
     WidgetSlider       sld_sfx;
     WidgetCheckbox     chk_mute;
     WidgetCheckbox     chk_anim;
+    WidgetCheckbox     chk_quick_msg;
     WidgetDropdown     dd_fps_limit;
     WidgetDropdown     dd_screen_mode;
     WidgetDropdown     dd_monitor;

@@ -29,6 +29,7 @@
 | `include/ddz_client.h` | **GUI 队友** | 连接、发命令、取事件、查本地镜像 |
 | `include/ddz_server.h` | 服务端自身 | 启动/停止服务、配置 bot 席位 |
 | `include/ddz_bot.h` | 服务端 + bot | 一个函数：给状态，返回出什么牌 |
+| `include/messages.h` | 服务端 + 客户端 | 编译期预设短消息表与 ID 查询（纯 C99，无状态） |
 
 `ddz_protocol.h` 与 `ddz_rules.h` 是**服务端和客户端共用的同一份源码**——不要复制粘贴成两份，这是最重要的一条组织纪律。
 
@@ -106,6 +107,7 @@ typedef struct {
     int  last_type;   /* 仅 EV_TURN */
     int  last_main;   /* 仅 EV_TURN */
     int  last_len;    /* 仅 EV_TURN */
+    int  scope;       /* 仅 EV_MSG：DDZ_MSG_SCOPE_GLOBAL / DDZ_MSG_SCOPE_FARMERS */
     int  cards[DDZ_MAX_HAND]; /* 我的全量手牌 / 底牌 / 出的牌 / 三家张数 */
     int  ncards;
     char text[DDZ_TEXT_LEN];  /* 昵称或调试文本 */
@@ -136,6 +138,7 @@ typedef struct {
 | `DDZ_EV_INFO` | 调试信息 | — | — | — | **忽略即可**，不要依赖 |
 | `DDZ_EV_REMATCH_REQ` | 本局结束后其他玩家发起再来一局申请 | 发起座位 | — | — | `text` = 昵称，显示对应用户“发起再来一局申请”提示 |
 | `DDZ_EV_AVATAR` | 某座位头像已同步或更新 | 该座位 | `1`=自定义位图，`0`=魔数回落默认头像 | — | 调用 `ddz_client_seat_avatar_*` 更新渲染缓存 |
+| `DDZ_EV_MSG` | 收到有权限接收的预设短消息广播 | 发送座位 | 短消息 ID | — | `scope` = 可见范围，`text` = 本地映射短消息文本 |
 
 > `DDZ_EV_ERROR` 是**异步**的：`ddz_client_play()` 返回 0 只代表"发出去成功"，服务端可能随后拒绝。所以每个操作后都必须在下一帧检查是否收到 `EV_ERROR`。
 
@@ -172,6 +175,7 @@ int ddz_client_bid(DdzClient* c, int score);              /* 0..3 */
 int ddz_client_play(DdzClient* c, const int* cards, int n);
 int ddz_client_pass(DdzClient* c);
 int ddz_client_ping(DdzClient* c);
+int ddz_client_send_msg(DdzClient* c, int msg_id, int scope);
 
 /* 取事件。非阻塞：没事件就返回 0。
    返回本次取到的事件数（>=0）；<0 表示连接已失效。
@@ -381,6 +385,8 @@ bot 的策略实现约 80 行：能压就压最小的，首出就出最小的单
 | 2003 | 压不过上家 |
 | 2004 | 你是首出，必须出牌 |
 | 2005 | 叫分必须高于当前最高分 |
+| 2006 | 预设短消息不存在 |
+| 2007 | 当前身份不能发送仅农民可见消息 |
 | 9001 | 服务器内部错误 |
 
 ---

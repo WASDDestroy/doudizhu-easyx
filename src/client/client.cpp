@@ -13,6 +13,7 @@
 
 #include "tcp.h"
 #include "avatar_codec.h"
+#include "messages.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -456,6 +457,35 @@ static void on_line(DdzClient* c, char* line)
             LeaveCriticalSection(&c->mu);
             return;
         }
+    } else if (strcmp(cmd, "MSG") == 0) {
+        char* seat_tok = next_tok(&p);
+        char* id_tok = next_tok(&p);
+        char* scope_tok = next_tok(&p);
+        int seat = toi(seat_tok, -1);
+        int msg_id = toi(id_tok, -1);
+        int scope = -1;
+        const char* txt;
+        if (!seat_tok || !id_tok || !scope_tok ||
+            seat < 0 || seat >= DDZ_NUM_SEATS) {
+            LeaveCriticalSection(&c->mu);
+            return;
+        }
+        if (strcmp(scope_tok, "GLOBAL") == 0) {
+            scope = DDZ_MSG_SCOPE_GLOBAL;
+        } else if (strcmp(scope_tok, "FARMERS") == 0) {
+            scope = DDZ_MSG_SCOPE_FARMERS;
+        } else {
+            LeaveCriticalSection(&c->mu);
+            return;
+        }
+        e.type = DDZ_EV_MSG;
+        e.seat = seat;
+        e.value = msg_id;
+        e.scope = scope;
+        txt = ddz_messages_text(msg_id);
+        if (txt) {
+            snprintf(e.text, sizeof(e.text), "%s", txt);
+        }
     } else if (strcmp(cmd, "PONG") == 0) {
         LeaveCriticalSection(&c->mu);
         return;
@@ -898,6 +928,19 @@ int ddz_client_bid(DdzClient* c, int score) { return send_cmd(c, "BID %d", score
 int ddz_client_pass(DdzClient* c) { return send_cmd(c, "PASS"); }
 int ddz_client_ping(DdzClient* c) { return send_cmd(c, "PING"); }
 int ddz_client_sync(DdzClient* c) { return send_cmd(c, "SYNC"); }
+
+int ddz_client_send_msg(DdzClient* c, int msg_id, int scope)
+{
+    if (!c) return -1;
+    if (scope != DDZ_MSG_SCOPE_GLOBAL && scope != DDZ_MSG_SCOPE_FARMERS) {
+        EnterCriticalSection(&c->mu);
+        snprintf(c->err, sizeof(c->err), "invalid message scope");
+        LeaveCriticalSection(&c->mu);
+        return -1;
+    }
+    return send_cmd(c, "MSG %d %s", msg_id,
+                    (scope == DDZ_MSG_SCOPE_FARMERS) ? "FARMERS" : "GLOBAL");
+}
 
 int ddz_client_play(DdzClient* c, const int* cards, int n)
 {
