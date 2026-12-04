@@ -338,6 +338,9 @@ static void reset_table_state(PageGame* pg)
     pg->pending_deal_anim = 0;
     widget_hand_set_cards(&pg->hand, NULL, 0);
     widget_timer_stop(&pg->timer);
+    widget_hover_reset(&pg->avatar_left.hover);
+    widget_hover_reset(&pg->avatar_right.hover);
+    widget_hover_reset(&pg->avatar_self.hover);
     pg->toast_msg[0] = L'\0';
     pg->toast_expire_tick = 0;
     wcsncpy(pg->status_banner, L"正在连接牌桌...", 127);
@@ -1023,9 +1026,15 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         return GAME_ACT_BACK_MENU;
     }
 
+    widget_avatar_handle(&pg->avatar_left, msg);
+    widget_avatar_handle(&pg->avatar_right, msg);
+    widget_avatar_handle(&pg->avatar_self, msg);
+
     if (pg->deal_anim.active) {
         return GAME_ACT_NONE;
     }
+
+    widget_timer_handle(&pg->timer, msg);
 
     if (widget_button_handle(&pg->btn_sort, msg)) {
         sound_play(SND_CLICK);

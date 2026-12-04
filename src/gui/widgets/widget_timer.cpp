@@ -3,6 +3,18 @@
 #include <stdio.h>
 #include <wchar.h>
 
+#define TIMER_GLOW_RAD_SCALE 2.4f
+#define TIMER_GLOW_RAD_MIN   48.0f
+
+static void timer_circle_geom(const WidgetTimer* t, int* out_cx, int* out_cy, int* out_r)
+{
+    int r = (t->rect.w < t->rect.h ? t->rect.w : t->rect.h) / 2;
+    if (r < 16) r = 16;
+    *out_cx = t->rect.x + t->rect.w / 2;
+    *out_cy = t->rect.y + t->rect.h / 2;
+    *out_r = r;
+}
+
 void widget_timer_init(WidgetTimer* t, UiRect rect)
 {
     if (!t) return;
@@ -10,6 +22,7 @@ void widget_timer_init(WidgetTimer* t, UiRect rect)
     t->seconds_left = 0;
     t->active = 0;
     t->last_tick = 0;
+    widget_hover_reset(&t->hover);
 }
 
 void widget_timer_start(WidgetTimer* t, int seconds)
@@ -24,6 +37,7 @@ void widget_timer_stop(WidgetTimer* t)
 {
     if (!t) return;
     t->active = 0;
+    widget_hover_reset(&t->hover);
 }
 
 void widget_timer_tick(WidgetTimer* t)
@@ -42,6 +56,34 @@ void widget_timer_tick(WidgetTimer* t)
     }
 }
 
+void widget_timer_handle(WidgetTimer* t, const ExMessage* msg)
+{
+    int cx, cy, r;
+    int dx, dy;
+    int inside;
+
+    if (!t || !msg || !t->active) {
+        if (t) {
+            widget_hover_reset(&t->hover);
+        }
+        return;
+    }
+    if (msg->message != WM_MOUSEMOVE &&
+        msg->message != WM_LBUTTONDOWN &&
+        msg->message != WM_LBUTTONUP) {
+        return;
+    }
+
+    timer_circle_geom(t, &cx, &cy, &r);
+    dx = msg->x - cx;
+    dy = msg->y - cy;
+    inside = (dx * dx + dy * dy <= r * r) ? 1 : 0;
+    if (inside) {
+        widget_hover_set_pos(&t->hover, msg->x, msg->y);
+    }
+    widget_hover_set(&t->hover, inside);
+}
+
 void widget_timer_draw(const WidgetTimer* t)
 {
     wchar_t buf[16];
@@ -49,13 +91,11 @@ void widget_timer_draw(const WidgetTimer* t)
     COLORREF fill_col;
     COLORREF bdr_col;
     COLORREF txt_col;
+    float glow_t;
 
     if (!t || !t->active) return;
 
-    cx = t->rect.x + t->rect.w / 2;
-    cy = t->rect.y + t->rect.h / 2;
-    r = (t->rect.w < t->rect.h ? t->rect.w : t->rect.h) / 2;
-    if (r < 16) r = 16;
+    timer_circle_geom(t, &cx, &cy, &r);
 
     if (t->seconds_left <= 5) {
         fill_col = RGB(145, 32, 42);
@@ -71,6 +111,23 @@ void widget_timer_draw(const WidgetTimer* t)
     setlinecolor(bdr_col);
     setlinestyle(PS_SOLID, 2);
     fillcircle(cx, cy, r);
+
+    glow_t = widget_hover_eval(&t->hover, t->active, GetTickCount());
+    if (t->hover.has_hover_pos && glow_t > 0.001f) {
+        UiRect circ_r = ui_rect_make(cx - r, cy - r, r * 2, r * 2);
+        WidgetGlowParams gp;
+        float rad = (float)r * TIMER_GLOW_RAD_SCALE;
+        if (rad < TIMER_GLOW_RAD_MIN) rad = TIMER_GLOW_RAD_MIN;
+        if (rad > WIDGET_GLOW_RAD_MAX) rad = WIDGET_GLOW_RAD_MAX;
+
+        widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
+        gp.corner_r = r;
+        gp.inclusive_end = 1;
+        gp.radius = rad;
+        gp.match_count = 1;
+        gp.match_cols[0] = fill_col;
+        widget_glow_apply_rect(&circ_r, t->hover.hover_x, t->hover.hover_y, &gp);
+    }
 
     swprintf(buf, 16, L"%d", t->seconds_left);
     ui_draw_text_rect(&t->rect, buf, txt_col, 20, 1,

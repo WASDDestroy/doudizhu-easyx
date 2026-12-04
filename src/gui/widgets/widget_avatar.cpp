@@ -26,8 +26,26 @@ void widget_avatar_init(WidgetAvatar* a, UiRect rect, int is_self, int avatar_se
     a->rect = rect;
     a->is_self = is_self;
     a->avatar_seed = avatar_seed;
+    widget_hover_reset(&a->hover);
     wcsncpy(a->name, L"等待入座", 63);
     a->name[63] = L'\0';
+}
+
+void widget_avatar_handle(WidgetAvatar* a, const ExMessage* msg)
+{
+    int inside;
+    if (!a || !msg) return;
+    if (msg->message != WM_MOUSEMOVE &&
+        msg->message != WM_LBUTTONDOWN &&
+        msg->message != WM_LBUTTONUP) {
+        return;
+    }
+
+    inside = ui_rect_contains(&a->rect, msg->x, msg->y);
+    if (inside) {
+        widget_hover_set_pos(&a->hover, msg->x, msg->y);
+    }
+    widget_hover_set(&a->hover, inside);
 }
 
 void widget_avatar_draw(const WidgetAvatar* a)
@@ -39,6 +57,9 @@ void widget_avatar_draw(const WidgetAvatar* a)
     COLORREF border_col;
     COLORREF fill_col;
     wchar_t initial[2];
+    float glow_t;
+    float glow_alpha;
+    float glow_rad;
 
     if (!a) return;
 
@@ -51,20 +72,48 @@ void widget_avatar_draw(const WidgetAvatar* a)
     setlinestyle(PS_SOLID, a->is_turn ? 2 : 1);
     fillroundrect(box.x, box.y, box.x + box.w, box.y + box.h, 10, 10);
 
+    glow_t = widget_hover_eval(&a->hover, 1, GetTickCount());
+    glow_alpha = (a->hover.has_hover_pos && glow_t > 0.001f)
+               ? (glow_t * WIDGET_GLOW_ALPHA_DEFAULT) : 0.0f;
+    glow_rad = widget_glow_calc_radius(box.w, box.h);
+
+    if (glow_alpha > 0.001f) {
+        WidgetGlowParams gp;
+        widget_glow_params_init(&gp, glow_alpha);
+        gp.corner_r = 5;
+        gp.inclusive_end = 1;
+        gp.radius = glow_rad;
+        gp.match_count = a->is_turn ? 1 : 2;
+        gp.match_cols[0] = fill_col;
+        gp.match_cols[1] = border_col;
+        widget_glow_apply_rect(&box, a->hover.hover_x, a->hover.hover_y, &gp);
+    }
+
     /* Placeholder avatar square */
     {
         int sz = (box.h >= 120) ? 54 : 46;
         int px = box.x + (box.w - sz) / 2;
         int py = box.y + 10;
+        COLORREF pic_fill = a->occupied ? avatar_palette(a->avatar_seed) : RGB(48, 56, 64);
+        COLORREF pic_bdr = a->is_landlord ? UI_COL_ACCENT : RGB(180, 200, 190);
         if (a->is_self) {
             px = box.x + 12;
             py = box.y + (box.h - sz) / 2;
         }
         pic_r = ui_rect_make(px, py, sz, sz);
-        ui_draw_panel_box(&pic_r,
-                          a->occupied ? avatar_palette(a->avatar_seed) : RGB(48, 56, 64),
-                          a->is_landlord ? UI_COL_ACCENT : RGB(180, 200, 190),
-                          12);
+        ui_draw_panel_box(&pic_r, pic_fill, pic_bdr, 12);
+
+        if (glow_alpha > 0.001f) {
+            WidgetGlowParams gp;
+            widget_glow_params_init(&gp, glow_alpha);
+            gp.corner_r = 6;
+            gp.inclusive_end = 1;
+            gp.radius = glow_rad;
+            gp.match_count = a->is_landlord ? 1 : 2;
+            gp.match_cols[0] = pic_fill;
+            gp.match_cols[1] = pic_bdr;
+            widget_glow_apply_rect(&pic_r, a->hover.hover_x, a->hover.hover_y, &gp);
+        }
 
         /* Placeholder silhouette / initial */
         if (a->occupied && a->name[0] != L'\0') {
@@ -109,14 +158,29 @@ void widget_avatar_draw(const WidgetAvatar* a)
     if (!a->is_self && a->occupied && a->show_count && a->card_count > 0) {
         wchar_t cnt_buf[32];
         UiRect cnt_r = ui_rect_make(box.x + 8, box.y + box.h - 30, box.w - 16, 22);
-        if (!a->no_low_warn && a->card_count <= 5) {
+        int low_warn = (!a->no_low_warn && a->card_count <= 5) ? 1 : 0;
+        COLORREF cnt_fill = low_warn ? UI_COL_DANGER : RGB(30, 56, 44);
+        COLORREF cnt_bdr = low_warn ? UI_COL_ACCENT : RGB(68, 112, 88);
+
+        ui_draw_panel_box(&cnt_r, cnt_fill, cnt_bdr, 8);
+        if (glow_alpha > 0.001f) {
+            WidgetGlowParams gp;
+            widget_glow_params_init(&gp, glow_alpha);
+            gp.corner_r = 4;
+            gp.inclusive_end = 1;
+            gp.radius = glow_rad;
+            gp.match_count = low_warn ? 1 : 2;
+            gp.match_cols[0] = cnt_fill;
+            gp.match_cols[1] = cnt_bdr;
+            widget_glow_apply_rect(&cnt_r, a->hover.hover_x, a->hover.hover_y, &gp);
+        }
+
+        if (low_warn) {
             swprintf(cnt_buf, 32, L"! 剩 %d 张", a->card_count);
-            ui_draw_panel_box(&cnt_r, UI_COL_DANGER, UI_COL_ACCENT, 8);
             ui_draw_text_rect(&cnt_r, cnt_buf, RGB(255, 250, 230), 14, 1,
                               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
             swprintf(cnt_buf, 32, L"余 %d 张", a->card_count);
-            ui_draw_panel_box(&cnt_r, RGB(30, 56, 44), RGB(68, 112, 88), 8);
             ui_draw_text_rect(&cnt_r, cnt_buf, UI_COL_TEXT, 14, 0,
                               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
