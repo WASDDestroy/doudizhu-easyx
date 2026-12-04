@@ -175,11 +175,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
         if (!ctx.app.running) break;
 
-        {
+        if (!(ctx.app.current_page == PAGE_SETTINGS &&
+              (ctx.settings.sld_ui_scale.dragging || ctx.settings.ui_scale_pending_apply))) {
             double now_ms = ui_time_now_ms();
             if (last_dpi_check_ms <= 0.0 || (now_ms - last_dpi_check_ms) >= 250.0) {
                 last_dpi_check_ms = now_ms;
-                if (ui_refresh_monitor_dpi(ctx.app.settings.ui_scale_pct)) {
+                if (ui_refresh_monitor_dpi()) {
                     relayout_all_pages(&ctx);
                 }
             }

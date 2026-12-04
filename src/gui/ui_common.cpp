@@ -153,20 +153,20 @@ void ui_apply_ui_scale(int user_scale_pct)
     recompute_ui_scale();
 }
 
-int ui_refresh_monitor_dpi(int user_scale_pct)
+int ui_refresh_monitor_dpi(void)
 {
     HWND hwnd = GetHWnd();
     float old_scale = g_ui_scale;
     float diff;
     int dpi;
 
-    if (hwnd) {
-        dpi = display_monitor_query_hwnd_dpi(hwnd);
-        if (dpi >= 48 && dpi <= 576) {
-            g_render.monitor_dpi = dpi;
-        }
+    if (!hwnd) return 0;
+    dpi = display_monitor_query_hwnd_dpi(hwnd);
+    if (dpi < 48 || dpi > 576 || dpi == g_render.monitor_dpi) {
+        return 0;
     }
-    g_render.ui_scale_user_pct = display_ui_scale_sanitize_pct(user_scale_pct);
+
+    g_render.monitor_dpi = dpi;
     recompute_ui_scale();
     diff = g_ui_scale - old_scale;
     return (diff < -0.001f || diff > 0.001f) ? 1 : 0;

@@ -300,10 +300,17 @@ static void settings_right_draw(const UiRect* r, void* user)
         int schem_avail_h;
         wchar_t mon_text[128];
         wchar_t fps_text[64];
+        wchar_t scale_pending[48];
 
         ui_render_get_state(&rs);
         dpi_pct = (rs.monitor_dpi * 100 + 48) / 96;
         eff_pct = (int)(rs.ui_scale * 100.0f + 0.5f);
+        if (ps && ps->ui_scale_pending_apply) {
+            swprintf(scale_pending, 48, L" -> 待应用 %d%% (松开生效)",
+                     display_ui_scale_sanitize_pct(ps->sld_ui_scale.value));
+        } else {
+            scale_pending[0] = L'\0';
+        }
         is_auto = (app->settings.monitor_idx < 0 &&
                    app->settings.monitor_device[0] == '\0') ? 1 : 0;
         if (ps && ps->monitors.count > 0) {
@@ -338,7 +345,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                  L"目标显示器: %ls (共 %d 台)\n"
                  L"渲染分辨率: %d x %d (%ls · %ls)\n"
                  L"窗口输出尺寸: %d x %d%ls\n"
-                 L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)\n"
+                 L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)%ls\n"
                  L"帧率上限: %ls\n"
                  L"界面动画开关: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
@@ -351,10 +358,11 @@ static void settings_right_draw(const UiRect* r, void* user)
                  (rs.scaled && (rs.viewport_x > 0 || rs.viewport_y > 0)) ? L" (等比黑边)" : L"",
                  eff_pct,
                  dpi_pct,
-                 app->settings.ui_scale_pct,
+                 rs.ui_scale_user_pct,
                  rs.ui_scale_clamped ? L" · 已安全钳位" : L"",
                  rs.logical_w,
                  rs.logical_h,
+                 scale_pending,
                  fps_text,
                  ae ? L"开启" : L"关闭");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
@@ -530,6 +538,7 @@ static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
     if (ps->ui_scale_pending_apply) {
         ps->ui_scale_pending_apply = 0;
         ps->sld_ui_scale.dragging = 0;
+        app->settings.ui_scale_pct = display_ui_scale_sanitize_pct(ps->sld_ui_scale.value);
         ui_apply_ui_scale(app->settings.ui_scale_pct);
         ps->settings_dirty = 1;
     }
@@ -657,9 +666,7 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             return SETTINGS_ACT_RESIZED;
         }
         case ID_SET_UI_SCALE:
-            app->settings.ui_scale_pct = display_ui_scale_sanitize_pct(ps->sld_ui_scale.value);
             ps->ui_scale_pending_apply = 1;
-            ps->settings_dirty = 1;
             break;
         case ID_SET_BACK_MENU:
             return leave_settings_action(ps, app, SETTINGS_ACT_BACK);
@@ -682,6 +689,7 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
 
     if (ps->ui_scale_pending_apply && !ps->sld_ui_scale.dragging) {
         ps->ui_scale_pending_apply = 0;
+        app->settings.ui_scale_pct = display_ui_scale_sanitize_pct(ps->sld_ui_scale.value);
         ui_apply_ui_scale(app->settings.ui_scale_pct);
         settings_store_save(&app->settings);
         ps->settings_dirty = 0;

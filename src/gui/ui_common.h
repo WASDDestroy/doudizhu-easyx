@@ -118,7 +118,7 @@ float  ui_dp_f(float dp);
 int    ui_px_to_dp(int px);
 
 void   ui_apply_ui_scale(int user_scale_pct);
-int    ui_refresh_monitor_dpi(int user_scale_pct);
+int    ui_refresh_monitor_dpi(void);
 
 /* height / font_h / radius are in DP; UiRect r is in render PX */
 void   ui_set_font(int height_dp, int bold);
