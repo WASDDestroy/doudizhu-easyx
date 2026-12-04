@@ -55,12 +55,17 @@ static void test_host_enumerate(void)
               "monitor dimensions positive");
         check(list.items[i].refresh_hz >= 24 && list.items[i].refresh_hz <= 1000,
               "monitor refresh_hz in sane range");
+        check(list.items[i].dpi >= 48 && list.items[i].dpi <= 576,
+              "monitor dpi in sane range");
         check(list.items[i].label[0] != L'\0',
               "monitor label non-empty");
     }
     check(display_monitor_query_hwnd_refresh_hz(NULL) >= 24 &&
           display_monitor_query_hwnd_refresh_hz(NULL) <= 1000,
           "null hwnd refresh_hz query in sane range");
+    check(display_monitor_query_hwnd_dpi(NULL) >= 48 &&
+          display_monitor_query_hwnd_dpi(NULL) <= 576,
+          "null hwnd dpi query in sane range");
 }
 
 static void test_sort_and_finalize(void)
@@ -255,6 +260,76 @@ static void test_resolution_presets(void)
           "large index aspect falls back to preset 0");
 }
 
+static int approx_eq_f(float a, float b)
+{
+    float d = a - b;
+    return (d > -0.002f && d < 0.002f) ? 1 : 0;
+}
+
+static void test_ui_scale_and_dp(void)
+{
+    DisplayUiScaleInfo info;
+
+    /* Sanitize 5% step snapping and [75, 150] clamping */
+    check(display_ui_scale_sanitize_pct(-10) == 75, "sanitize negative pct -> 75");
+    check(display_ui_scale_sanitize_pct(20) == 75, "sanitize low pct -> 75");
+    check(display_ui_scale_sanitize_pct(75) == 75, "sanitize 75 -> 75");
+    check(display_ui_scale_sanitize_pct(77) == 75, "sanitize 77 -> 75");
+    check(display_ui_scale_sanitize_pct(78) == 80, "sanitize 78 -> 80");
+    check(display_ui_scale_sanitize_pct(100) == 100, "sanitize 100 -> 100");
+    check(display_ui_scale_sanitize_pct(123) == 125, "sanitize 123 -> 125");
+    check(display_ui_scale_sanitize_pct(148) == 150, "sanitize 148 -> 150");
+    check(display_ui_scale_sanitize_pct(250) == 150, "sanitize high pct -> 150");
+
+    /* 1280x720 @ 96 DPI (100%) x 100% user */
+    display_ui_scale_compute(1280, 720, 96, 100, &info);
+    check(info.monitor_dpi == 96 && info.dpi_pct == 100 && info.user_pct == 100,
+          "96 DPI x 100% metadata");
+    check(approx_eq_f(info.effective_scale, 1.0f) && info.clamped == 0,
+          "1280x720 @ 96 DPI x 100% -> 1.0x unclamped");
+    check(info.logical_w == 1280 && info.logical_h == 720,
+          "1280x720 @ 1.0x logical size 1280x720");
+
+    /* 1280x720 @ 96 DPI x 150% user -> exactly 480dp logical height, NOT clamped */
+    display_ui_scale_compute(1280, 720, 96, 150, &info);
+    check(approx_eq_f(info.effective_scale, 1.5f) && info.clamped == 0,
+          "1280x720 @ 96 DPI x 150% -> 1.5x unclamped");
+    check(info.logical_h == 480,
+          "1280x720 @ 1.5x logical height 480");
+
+    /* 1024x640 @ 96 DPI x 150% user -> clamped by min logical 840x480 */
+    display_ui_scale_compute(1024, 640, 96, 150, &info);
+    check(info.clamped == 1 && info.effective_scale < 1.5f &&
+          info.logical_w >= DISPLAY_UI_MIN_LOGICAL_W &&
+          info.logical_h >= DISPLAY_UI_MIN_LOGICAL_H,
+          "1024x640 @ 150% safely clamped above min logical bounds");
+
+    /* 2560x1440 @ 144 DPI (150%) x 120% user -> 1.80x unclamped */
+    display_ui_scale_compute(2560, 1440, 144, 120, &info);
+    check(info.dpi_pct == 150 && info.clamped == 0 &&
+          approx_eq_f(info.effective_scale, 1.80f),
+          "2560x1440 @ 144 DPI x 120% -> 1.80x unclamped");
+
+    /* 3840x2160 @ 192 DPI (200%) x 125% user -> 2.50x unclamped */
+    display_ui_scale_compute(3840, 2160, 192, 125, &info);
+    check(info.dpi_pct == 200 && info.clamped == 0 &&
+          approx_eq_f(info.effective_scale, 2.50f),
+          "3840x2160 @ 192 DPI x 125% -> 2.50x unclamped");
+
+    /* Invalid DPI falls back to 96 */
+    display_ui_scale_compute(1920, 1080, 0, 110, &info);
+    check(info.monitor_dpi == 96 && approx_eq_f(info.effective_scale, 1.10f),
+          "invalid DPI falls back to 96");
+
+    /* DP <-> PX conversion */
+    check(display_dp_to_px(0, 1.5f) == 0, "dp_to_px(0) == 0");
+    check(display_dp_to_px(10, 1.25f) == 13, "dp_to_px(10, 1.25) rounds to 13");
+    check(display_dp_to_px(-10, 1.25f) == -13, "dp_to_px(-10, 1.25) rounds to -13");
+    check(display_dp_to_px_min1(1, 0.5f) == 1, "dp_to_px_min1(1, 0.5) >= 1");
+    check(display_dp_to_px_min1(0, 1.5f) == 0, "dp_to_px_min1(0) == 0");
+    check(display_px_to_dp(150, 1.5f) == 100, "px_to_dp(150, 1.5) == 100");
+}
+
 static void test_settings_roundtrip(void)
 {
     const char* tmp_path = "build\\test_display_settings.ini";
@@ -267,11 +342,14 @@ static void test_settings_roundtrip(void)
           "default monitor preference is auto");
     check(s1.fps_limit_idx == 1,
           "default fps_limit_idx is 1 (60 FPS)");
+    check(s1.ui_scale_pct == 100,
+          "default ui_scale_pct is 100");
 
     s1.fps_limit_idx = 4;
     s1.screen_mode = 1;
     s1.resolution_idx = DISPLAY_RESOLUTION_COUNT - 1;
     s1.monitor_idx = 1;
+    s1.ui_scale_pct = 135;
     strncpy(s1.monitor_device, "\\\\.\\DISPLAY2", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
     s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
 
@@ -283,6 +361,8 @@ static void test_settings_roundtrip(void)
           "fps_limit_idx round-trip");
     check(s2.screen_mode == 1 && s2.resolution_idx == DISPLAY_RESOLUTION_COUNT - 1,
           "screen_mode and max resolution_idx round-trip");
+    check(s2.ui_scale_pct == 135,
+          "ui_scale_pct round-trip");
     check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
           "monitor_idx and monitor_device round-trip");
 
@@ -296,10 +376,25 @@ static void test_settings_roundtrip(void)
           "load legacy settings file");
     check(s2.fps_limit_idx == 1,
           "legacy settings default fps_limit_idx to 1");
+    check(s2.ui_scale_pct == 100,
+          "legacy settings default ui_scale_pct to 100");
     check(s2.monitor_idx == -1 && s2.monitor_device[0] == '\0',
           "legacy settings default to auto monitor");
     check(s2.screen_mode == 2 && s2.music_volume == 55,
           "legacy settings preserve other fields");
+
+    /* Sanitize out-of-range ui_scale_pct */
+    s2.ui_scale_pct = 20;
+    settings_store_sanitize(&s2);
+    check(s2.ui_scale_pct == 75, "sanitize clamps low ui_scale_pct to 75");
+
+    s2.ui_scale_pct = 250;
+    settings_store_sanitize(&s2);
+    check(s2.ui_scale_pct == 150, "sanitize clamps high ui_scale_pct to 150");
+
+    s2.ui_scale_pct = 123;
+    settings_store_sanitize(&s2);
+    check(s2.ui_scale_pct == 125, "sanitize snaps ui_scale_pct 123 to 125");
 
     /* Sanitize out-of-range fps_limit_idx */
     s2.fps_limit_idx = -5;
@@ -342,6 +437,7 @@ int main(void)
     test_resolve_index();
     test_calc_placement();
     test_resolution_presets();
+    test_ui_scale_and_dp();
     test_settings_roundtrip();
 
     printf("Passed: %d, Failed: %d\n", g_pass, g_fail);

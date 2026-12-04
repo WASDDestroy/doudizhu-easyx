@@ -28,7 +28,9 @@ static int anim_round_f(float v)
 
 static UiRect played_zone_pass_pill_rect(const UiRect* r)
 {
-    return ui_rect_make(r->x + r->w / 2 - 52, r->y + r->h / 2 - 18, 104, 36);
+    int pw = ui_dp(104);
+    int ph = ui_dp(36);
+    return ui_rect_make(r->x + (r->w - pw) / 2, r->y + (r->h - ph) / 2, pw, ph);
 }
 
 static void hover_rect_handle(WidgetHoverState* h, const UiRect* r,
@@ -63,7 +65,7 @@ static void draw_glow_panel_box(const UiRect* r, COLORREF fill, COLORREF border,
     if (hover->has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
-        gp.corner_r = radius / 2;
+        gp.corner_r = ui_dp(radius / 2);
         gp.inclusive_end = 1;
         gp.match_count = 2;
         gp.match_cols[0] = fill;
@@ -209,8 +211,12 @@ static void draw_deal_anim(const PageGame* pg, double now)
     int count;
     int total_cards;
     double elapsed;
-    int deck_w = DEAL_DECK_CARD_W;
-    int deck_h = DEAL_DECK_CARD_H;
+    int deck_w = ui_dp(DEAL_DECK_CARD_W);
+    int deck_h = ui_dp(DEAL_DECK_CARD_H);
+    int opp_w = ui_dp(DEAL_OPP_CARD_W);
+    int opp_h = ui_dp(DEAL_OPP_CARD_H);
+    int layer_dx = ui_dp_min1(1);
+    int layer_dy = ui_dp_min1(2);
     int deck_x;
     int deck_y;
     int launched;
@@ -225,7 +231,7 @@ static void draw_deal_anim(const PageGame* pg, double now)
     if (elapsed < 0.0) elapsed = 0.0;
 
     deck_x = pg->gs.win_w / 2 - deck_w / 2;
-    deck_y = pg->gs.win_h / 2 - 44 - deck_h / 2;
+    deck_y = pg->gs.win_h / 2 - ui_dp(44) - deck_h / 2;
 
     launched = (int)(elapsed / (double)DEAL_ANIM_STEP_MS) + 1;
     if (launched > total_cards) launched = total_cards;
@@ -234,15 +240,18 @@ static void draw_deal_anim(const PageGame* pg, double now)
     if (remaining > 0) {
         int layers = (remaining + 6) / 7;
         int layer;
+        int sh_x = ui_dp(4);
+        int sh_y = ui_dp(6);
+        int r7 = ui_dp(7);
 
         setfillcolor(RGB(14, 54, 34));
         setlinecolor(RGB(14, 54, 34));
-        setlinestyle(PS_SOLID, 1);
-        fillroundrect(deck_x + 4, deck_y + 6,
-                      deck_x + deck_w + 4, deck_y + deck_h + 6, 7, 7);
+        setlinestyle(PS_SOLID, ui_dp_min1(1));
+        fillroundrect(deck_x + sh_x, deck_y + sh_y,
+                      deck_x + deck_w + sh_x, deck_y + deck_h + sh_y, r7, r7);
 
         for (layer = 0; layer < layers; ++layer) {
-            widget_card_draw(-1, deck_x - layer, deck_y - layer * 2,
+            widget_card_draw(-1, deck_x - layer * layer_dx, deck_y - layer * layer_dy,
                              deck_w, deck_h, CARD_VIS_BACK);
         }
     }
@@ -257,7 +266,7 @@ static void draw_deal_anim(const PageGame* pg, double now)
         UiRect dst_r;
         int card_id = -1;
         int vis = CARD_VIS_BACK;
-        float arc_h = 24.0f;
+        float arc_h = ui_dp_f(24.0f);
         float u, inv, ease, arc;
         int cur_x, cur_y, cur_w, cur_h;
 
@@ -270,8 +279,8 @@ static void draw_deal_anim(const PageGame* pg, double now)
 
         rem_at_launch = total_cards - k;
         top_layer = (rem_at_launch > 0) ? ((rem_at_launch + 6) / 7 - 1) : 0;
-        src_x = deck_x - top_layer;
-        src_y = deck_y - top_layer * 2;
+        src_x = deck_x - top_layer * layer_dx;
+        src_y = deck_y - top_layer * layer_dy;
 
         if (slot == 0) {
             if (round >= pg->hand.count ||
@@ -280,23 +289,23 @@ static void draw_deal_anim(const PageGame* pg, double now)
             }
             card_id = pg->hand.cards[round];
             vis = CARD_VIS_NORMAL;
-            arc_h = 24.0f;
+            arc_h = ui_dp_f(24.0f);
         } else if (slot == 1) {
             UiRect ar = pg->gs.right_avatar_rect;
-            dst_r = ui_rect_make(ar.x + (ar.w - DEAL_OPP_CARD_W) / 2,
-                                 ar.y + (ar.h - DEAL_OPP_CARD_H) / 2,
-                                 DEAL_OPP_CARD_W, DEAL_OPP_CARD_H);
+            dst_r = ui_rect_make(ar.x + (ar.w - opp_w) / 2,
+                                 ar.y + (ar.h - opp_h) / 2,
+                                 opp_w, opp_h);
             card_id = -1;
             vis = CARD_VIS_BACK;
-            arc_h = 28.0f;
+            arc_h = ui_dp_f(28.0f);
         } else {
             UiRect ar = pg->gs.left_avatar_rect;
-            dst_r = ui_rect_make(ar.x + (ar.w - DEAL_OPP_CARD_W) / 2,
-                                 ar.y + (ar.h - DEAL_OPP_CARD_H) / 2,
-                                 DEAL_OPP_CARD_W, DEAL_OPP_CARD_H);
+            dst_r = ui_rect_make(ar.x + (ar.w - opp_w) / 2,
+                                 ar.y + (ar.h - opp_h) / 2,
+                                 opp_w, opp_h);
             card_id = -1;
             vis = CARD_VIS_BACK;
-            arc_h = 28.0f;
+            arc_h = ui_dp_f(28.0f);
         }
 
         u    = (float)((elapsed - delay) / (double)DEAL_ANIM_FLIGHT_MS);
@@ -409,29 +418,41 @@ static void open_pause_menu(PageGame* pg)
 
 static void layout_pause_modals(PageGame* pg)
 {
-    int pw = 420;
-    int ph = 408;
+    int pw = ui_dp(420);
+    int ph = ui_dp(408);
     int px;
     int py;
-    int qw = 380;
-    int qh = 204;
+    int pad36 = ui_dp(36);
+    int pad28 = ui_dp(28);
+    int btn_h = ui_dp(46);
+    int qw = ui_dp(380);
+    int qh = ui_dp(204);
     int qx;
     int qy;
+    int qbw;
+    int qbh = ui_dp(44);
 
     if (!pg) return;
+    if (pw > pg->gs.win_w - ui_dp(24)) pw = pg->gs.win_w - ui_dp(24);
+    if (ph > pg->gs.win_h - ui_dp(20)) ph = pg->gs.win_h - ui_dp(20);
     px = (pg->gs.win_w - pw) / 2;
     py = (pg->gs.win_h - ph) / 2;
     pg->pause_panel_rect = ui_rect_make(px, py, pw, ph);
-    pg->btn_pause_resume.rect = ui_rect_make(px + 36, py + 82, 348, 46);
-    pg->btn_pause_settings.rect = ui_rect_make(px + 36, py + 142, 348, 46);
-    pg->btn_pause_quit.rect = ui_rect_make(px + 36, py + 202, 348, 46);
-    pg->pause_info_rect = ui_rect_make(px + 28, py + 278, 364, 110);
+    pg->btn_pause_resume.rect = ui_rect_make(px + pad36, py + ui_dp(82), pw - pad36 * 2, btn_h);
+    pg->btn_pause_settings.rect = ui_rect_make(px + pad36, py + ui_dp(142), pw - pad36 * 2, btn_h);
+    pg->btn_pause_quit.rect = ui_rect_make(px + pad36, py + ui_dp(202), pw - pad36 * 2, btn_h);
+    pg->pause_info_rect = ui_rect_make(px + pad28, py + ui_dp(278),
+                                       pw - pad28 * 2, ph - ui_dp(298));
 
+    if (qw > pg->gs.win_w - ui_dp(24)) qw = pg->gs.win_w - ui_dp(24);
+    if (qh > pg->gs.win_h - ui_dp(20)) qh = pg->gs.win_h - ui_dp(20);
     qx = (pg->gs.win_w - qw) / 2;
     qy = (pg->gs.win_h - qh) / 2;
+    qbw = (qw - pad28 * 2 - ui_dp(20)) / 2;
     pg->confirm_panel_rect = ui_rect_make(qx, qy, qw, qh);
-    pg->btn_confirm_cancel.rect = ui_rect_make(qx + 28, qy + 138, 152, 44);
-    pg->btn_confirm_quit.rect = ui_rect_make(qx + 200, qy + 138, 152, 44);
+    pg->btn_confirm_cancel.rect = ui_rect_make(qx + pad28, qy + qh - qbh - ui_dp(22), qbw, qbh);
+    pg->btn_confirm_quit.rect = ui_rect_make(qx + pad28 + qbw + ui_dp(20),
+                                             qy + qh - qbh - ui_dp(22), qbw, qbh);
 }
 
 static void reset_table_state(PageGame* pg)
@@ -502,23 +523,29 @@ static void layout_center_buttons(PageGame* pg)
     UiRect ar = pg->gs.center_action_rect;
     int cx = ar.x + ar.w / 2;
     int y = ar.y;
-    int h = 44;
+    int h = ui_dp(44);
+    int w150 = ui_dp(150);
+    int w180 = ui_dp(180);
+    int g20 = ui_dp(20);
+    int g30 = ui_dp(30);
+
+    if (ar.h > 0 && h > ar.h) h = ar.h;
 
     /* Waiting buttons */
-    widget_button_init(&pg->btn_ready, ui_rect_make(cx - 170, y, 150, h), L"准备开局", 1);
-    widget_button_init(&pg->btn_fill_bots, ui_rect_make(cx + 10, y, 180, h), L"机器人补位开局", 0);
+    widget_button_init(&pg->btn_ready, ui_rect_make(cx - w150 - g20, y, w150, h), L"准备开局", 1);
+    widget_button_init(&pg->btn_fill_bots, ui_rect_make(cx + ui_dp(10), y, w180, h), L"机器人补位开局", 0);
 
     /* Over buttons */
-    widget_button_init(&pg->btn_again, ui_rect_make(cx - 165, y, 150, h), L"再来一局", 1);
-    widget_button_init(&pg->btn_back_menu, ui_rect_make(cx + 15, y, 150, h), L"返回主菜单", 0);
+    widget_button_init(&pg->btn_again, ui_rect_make(cx - w150 - g30 / 2, y, w150, h), L"再来一局", 1);
+    widget_button_init(&pg->btn_back_menu, ui_rect_make(cx + g30 / 2, y, w150, h), L"返回主菜单", 0);
 
     pg->btn_ready.enabled = !pg->ready_sent;
     pg->btn_again.enabled = !pg->ready_sent;
 
     /* Bidding buttons (4 buttons) */
     {
-        int bw = 96;
-        int gap = 14;
+        int bw = ui_dp(96);
+        int gap = ui_dp(14);
         int sx = cx - (bw * 4 + gap * 3) / 2;
         widget_button_init(&pg->btn_bid0, ui_rect_make(sx, y, bw, h), L"不叫", 0);
         widget_button_init(&pg->btn_bid1, ui_rect_make(sx + (bw + gap) * 1, y, bw, h), L"1 分", 0);
@@ -528,8 +555,8 @@ static void layout_center_buttons(PageGame* pg)
 
     /* Playing buttons (3 buttons) */
     {
-        int bw = 112;
-        int gap = 18;
+        int bw = ui_dp(112);
+        int gap = ui_dp(18);
         int sx = cx - (bw * 3 + gap * 2) / 2;
         widget_button_init(&pg->btn_pass, ui_rect_make(sx, y, bw, h), L"PASS", 0);
         widget_button_init(&pg->btn_hint, ui_rect_make(sx + (bw + gap) * 1, y, bw, h), L"提示", 0);
@@ -568,6 +595,7 @@ void page_game_init(PageGame* pg, int win_w, int win_h)
 void page_game_layout(PageGame* pg, int win_w, int win_h)
 {
     if (!pg) return;
+    cancel_all_play_anims(pg);
     game_scaffold_layout(&pg->gs, win_w, win_h);
     widget_hand_set_area(&pg->hand, pg->gs.hand_rect);
     pg->avatar_left.rect = pg->gs.left_avatar_rect;
@@ -1381,16 +1409,22 @@ static void played_zone_compute_layout(const UiRect* r, int ncards,
                                        int* out_cw, int* out_ch,
                                        int* out_step)
 {
-    int cw = 52;
-    int ch = 74;
-    int step = 24;
+    int cw = ui_dp(52);
+    int ch = ui_dp(74);
+    int step = ui_dp(24);
+    int min_step = ui_dp(14);
     int total_w;
+
+    if (r->h > ui_dp(20) && ch > r->h - ui_dp(4)) {
+        ch = r->h - ui_dp(4);
+        cw = (ch * 70) / 100;
+    }
 
     if (ncards > 1) {
         int max_span = r->w - cw;
         if (step * (ncards - 1) > max_span && max_span > 0) {
             step = max_span / (ncards - 1);
-            if (step < 14) step = 14;
+            if (step < min_step) step = min_step;
         }
     }
     total_w = (ncards > 0) ? (cw + (ncards - 1) * step) : 0;
@@ -1445,37 +1479,42 @@ static void start_seat_play_anim(PageGame* pg, const AppState* app, int seat,
     }
 
     if (seat == my_seat) {
+        int fw = ui_dp(78);
+        int fh = ui_dp(112);
+        int pad4 = ui_dp(4);
         a->from_self = 1;
         for (i = 0; i < n; ++i) {
             if (!widget_hand_get_card_rect(&pg->hand, a->cards[i], &a->src_rects[i])) {
                 UiRect hr = pg->gs.hand_rect;
-                int fw = 78;
-                int fh = 112;
                 a->src_rects[i] = ui_rect_make(hr.x + (hr.w - fw) / 2,
-                                               hr.y + hr.h - fh - 4,
+                                               hr.y + hr.h - fh - pad4,
                                                fw, fh);
             }
         }
     } else if (seat == left_seat) {
         UiRect ar = pg->gs.left_avatar_rect;
-        int src_w = 40;
-        int src_h = 56;
+        int src_w = ui_dp(40);
+        int src_h = ui_dp(56);
         int base_x = ar.x + ar.w - src_w / 2;
         int base_y = ar.y + (ar.h - src_h) / 2;
+        int fan_step = ui_dp_min1(2);
+        int fan_max = ui_dp(8);
         a->from_self = 0;
         for (i = 0; i < n; ++i) {
-            int fan = (i < 4) ? (i * 2) : 8;
+            int fan = (i < 4) ? (i * fan_step) : fan_max;
             a->src_rects[i] = ui_rect_make(base_x + fan, base_y, src_w, src_h);
         }
     } else {
         UiRect ar = pg->gs.right_avatar_rect;
-        int src_w = 40;
-        int src_h = 56;
+        int src_w = ui_dp(40);
+        int src_h = ui_dp(56);
         int base_x = ar.x - src_w / 2;
         int base_y = ar.y + (ar.h - src_h) / 2;
+        int fan_step = ui_dp_min1(2);
+        int fan_max = ui_dp(8);
         a->from_self = 0;
         for (i = 0; i < n; ++i) {
-            int fan = (i < 4) ? (i * 2) : 8;
+            int fan = (i < 4) ? (i * fan_step) : fan_max;
             a->src_rects[i] = ui_rect_make(base_x - fan, base_y, src_w, src_h);
         }
     }
@@ -1537,7 +1576,7 @@ static void draw_play_anim(const PlayCardAnim* anim, const UiRect* dst_zone, dou
     elapsed = now - anim->start_ms;
     if (elapsed < 0.0) elapsed = 0.0;
     vis     = anim->is_bomb ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL;
-    arc_h   = anim->from_self ? 24.0f : 18.0f;
+    arc_h   = anim->from_self ? ui_dp_f(24.0f) : ui_dp_f(18.0f);
 
     for (i = 0; i < anim->count; ++i) {
         double delay = (anim->count > 1)
@@ -1600,7 +1639,9 @@ static void draw_played_zone(const UiRect* r, int action, const int* cards, int 
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else if (action == 3) {
         wchar_t bbuf[32];
-        UiRect pill = ui_rect_make(r->x + r->w / 2 - 48, r->y + r->h / 2 - 18, 96, 36);
+        int pw = ui_dp(96);
+        int ph = ui_dp(36);
+        UiRect pill = ui_rect_make(r->x + (r->w - pw) / 2, r->y + (r->h - ph) / 2, pw, ph);
         if (bid_score <= 0) swprintf(bbuf, 32, L"不叫");
         else swprintf(bbuf, 32, L"叫 %d 分", bid_score);
         ui_draw_panel_box(&pill, RGB(44, 62, 82), UI_COL_ACCENT, 16);
@@ -1654,27 +1695,36 @@ static void draw_pause_overlay(const PageGame* pg, const AppState* app,
     pr = pg->pause_panel_rect;
     ui_draw_panel_box(&pr, UI_COL_PANEL, UI_COL_BORDER, 16);
 
-    title_r = ui_rect_make(pr.x + 24, pr.y + 18, pr.w - 48, 36);
+    title_r = ui_rect_make(pr.x + ui_dp(24), pr.y + ui_dp(18), pr.w - ui_dp(48), ui_dp(36));
     ui_draw_text_rect(&title_r, L"暂停菜单", UI_COL_ACCENT, 26, 1,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    setlinecolor(UI_COL_BORDER);
-    setlinestyle(PS_SOLID, 1);
-    line(pr.x + 28, pr.y + 64, pr.x + pr.w - 28, pr.y + 64);
+    {
+        int pad28 = ui_dp(28);
+        int y64 = pr.y + ui_dp(64);
+        int y264 = pr.y + ui_dp(264);
+        setlinecolor(UI_COL_BORDER);
+        setlinestyle(PS_SOLID, ui_dp_min1(1));
+        line(pr.x + pad28, y64, pr.x + pr.w - pad28, y64);
 
-    widget_button_draw(&pg->btn_pause_resume);
-    widget_button_draw(&pg->btn_pause_settings);
-    widget_button_draw(&pg->btn_pause_quit);
+        widget_button_draw(&pg->btn_pause_resume);
+        widget_button_draw(&pg->btn_pause_settings);
+        widget_button_draw(&pg->btn_pause_quit);
 
-    setlinecolor(UI_COL_BORDER);
-    setlinestyle(PS_SOLID, 1);
-    line(pr.x + 28, pr.y + 264, pr.x + pr.w - 28, pr.y + 264);
+        setlinecolor(UI_COL_BORDER);
+        setlinestyle(PS_SOLID, ui_dp_min1(1));
+        line(pr.x + pad28, y264, pr.x + pr.w - pad28, y264);
+    }
 
     /* Match info at the bottom of the pause menu */
     ir = pg->pause_info_rect;
     ui_draw_panel_box(&ir, UI_COL_PANEL_ALT, UI_COL_BORDER, 10);
-    info_hdr = ui_rect_make(ir.x + 14, ir.y + 8, ir.w - 28, 22);
-    info_body = ui_rect_make(ir.x + 14, ir.y + 34, ir.w - 28, ir.h - 42);
+    {
+        int pad14 = ui_dp(14);
+        info_hdr = ui_rect_make(ir.x + pad14, ir.y + ui_dp(8), ir.w - pad14 * 2, ui_dp(22));
+        info_body = ui_rect_make(ir.x + pad14, ir.y + ui_dp(34),
+                                 ir.w - pad14 * 2, ir.h - ui_dp(42));
+    }
     ui_draw_text_rect(&info_hdr, L"对局信息", UI_COL_ACCENT, 15, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -1720,8 +1770,10 @@ static void draw_pause_overlay(const PageGame* pg, const AppState* app,
 
     if (pg->quit_confirm_open) {
         UiRect qr = pg->confirm_panel_rect;
-        UiRect qt = ui_rect_make(qr.x + 24, qr.y + 18, qr.w - 48, 32);
-        UiRect qm = ui_rect_make(qr.x + 28, qr.y + 62, qr.w - 56, 62);
+        UiRect qt = ui_rect_make(qr.x + ui_dp(24), qr.y + ui_dp(18),
+                                 qr.w - ui_dp(48), ui_dp(32));
+        UiRect qm = ui_rect_make(qr.x + ui_dp(28), qr.y + ui_dp(62),
+                                 qr.w - ui_dp(56), ui_dp(62));
         const wchar_t* qmsg = app->is_hosting_lan
                             ? L"确定要退出当前对局并返回主菜单吗？\n你是房主，退出后本地房间将会关闭。"
                             : L"确定要退出当前对局并返回主菜单吗？\n当前对局进度将不会保留。";
@@ -1781,12 +1833,13 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     /* Top-center 3 landlord cards (always shown once landlord is decided) */
     {
         UiRect lr = pg->gs.landlord_cards_rect;
-        int cw = 46;
-        int ch = 64;
-        int gap = 10;
+        int compact_ll = (ui_px_to_dp(lr.h) < 80) ? 1 : 0;
+        int cw = ui_dp(compact_ll ? 38 : 46);
+        int ch = ui_dp(compact_ll ? 50 : 64);
+        int gap = ui_dp(compact_ll ? 8 : 10);
         int sx = lr.x + (lr.w - (cw * 3 + gap * 2)) / 2;
-        int cy = lr.y + 4;
-        UiRect lbl_r = ui_rect_make(lr.x, cy + ch + 2, lr.w, 18);
+        int cy = lr.y + ui_dp(compact_ll ? 2 : 4);
+        UiRect lbl_r = ui_rect_make(lr.x, cy + ch + ui_dp(2), lr.w, ui_dp(18));
         int i;
 
         for (i = 0; i < 3; ++i) {
@@ -1899,7 +1952,15 @@ void page_game_draw(const PageGame* pg, const AppState* app)
     /* Temporary toast banner */
     if (pg->toast_msg[0] != L'\0') {
         int cx = pg->gs.win_w / 2;
-        UiRect tr = ui_rect_make(cx - 200, pg->gs.win_h - 395, 400, 38);
+        int tw = ui_dp(400);
+        int th = ui_dp(38);
+        int ty = pg->gs.win_h - ui_dp(395);
+        int max_ty = pg->gs.self_played_rect.y - th - ui_dp(8);
+        int min_ty = pg->gs.top_bar.h + ui_dp(6);
+        UiRect tr;
+        if (ty > max_ty) ty = max_ty;
+        if (ty < min_ty) ty = min_ty;
+        tr = ui_rect_make(cx - tw / 2, ty, tw, th);
         ui_draw_panel_box(&tr, RGB(46, 28, 32), UI_COL_ACCENT, 10);
         ui_draw_text_rect(&tr, pg->toast_msg, RGB(255, 240, 210), 16, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);

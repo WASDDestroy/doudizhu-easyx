@@ -14,8 +14,10 @@ static const wchar_t* k_fps_labels[UI_FPS_LIMIT_COUNT] = {
 
 static IMAGE g_render_target;
 static UiRenderState g_render = {
-    1280, 720, 1280, 720, 0, 0, 1280, 720, 0, 0, 1, 0, 0, 1280, 720, 60
+    1280, 720, 1280, 720, 0, 0, 1280, 720, 0, 0, 1, 0, 0, 1280, 720, 60,
+    96, 100, 1.0f, 0, 1280, 720
 };
+static float g_ui_scale = 1.0f;
 
 static int           g_qpc_inited = 0;
 static LARGE_INTEGER g_qpc_freq;
@@ -93,11 +95,90 @@ void ui_wide_to_utf8(const wchar_t* src, char* dst, int cap)
     dst[cap - 1] = '\0';
 }
 
-void ui_set_font(int height, int bold)
+static void recompute_ui_scale(void)
+{
+    DisplayUiScaleInfo info;
+    display_ui_scale_compute(g_render.render_w, g_render.render_h,
+                             g_render.monitor_dpi, g_render.ui_scale_user_pct,
+                             &info);
+    g_ui_scale = info.effective_scale;
+    g_render.monitor_dpi = info.monitor_dpi;
+    g_render.ui_scale_user_pct = info.user_pct;
+    g_render.ui_scale = info.effective_scale;
+    g_render.ui_scale_clamped = info.clamped;
+    g_render.logical_w = info.logical_w;
+    g_render.logical_h = info.logical_h;
+}
+
+void ui_dp_set_scale(float scale)
+{
+    if (scale < DISPLAY_UI_SCALE_MIN_F) scale = DISPLAY_UI_SCALE_MIN_F;
+    if (scale > DISPLAY_UI_SCALE_MAX_F) scale = DISPLAY_UI_SCALE_MAX_F;
+    g_ui_scale = scale;
+    g_render.ui_scale = scale;
+    if (g_render.render_w > 0 && g_render.render_h > 0) {
+        g_render.logical_w = (int)((float)g_render.render_w / scale + 0.5f);
+        g_render.logical_h = (int)((float)g_render.render_h / scale + 0.5f);
+    }
+}
+
+float ui_dp_get_scale(void)
+{
+    return g_ui_scale;
+}
+
+int ui_dp(int dp)
+{
+    return display_dp_to_px(dp, g_ui_scale);
+}
+
+int ui_dp_min1(int dp)
+{
+    return display_dp_to_px_min1(dp, g_ui_scale);
+}
+
+float ui_dp_f(float dp)
+{
+    return dp * g_ui_scale;
+}
+
+int ui_px_to_dp(int px)
+{
+    return display_px_to_dp(px, g_ui_scale);
+}
+
+void ui_apply_ui_scale(int user_scale_pct)
+{
+    g_render.ui_scale_user_pct = display_ui_scale_sanitize_pct(user_scale_pct);
+    recompute_ui_scale();
+}
+
+int ui_refresh_monitor_dpi(int user_scale_pct)
+{
+    HWND hwnd = GetHWnd();
+    float old_scale = g_ui_scale;
+    float diff;
+    int dpi;
+
+    if (hwnd) {
+        dpi = display_monitor_query_hwnd_dpi(hwnd);
+        if (dpi >= 48 && dpi <= 576) {
+            g_render.monitor_dpi = dpi;
+        }
+    }
+    g_render.ui_scale_user_pct = display_ui_scale_sanitize_pct(user_scale_pct);
+    recompute_ui_scale();
+    diff = g_ui_scale - old_scale;
+    return (diff < -0.001f || diff > 0.001f) ? 1 : 0;
+}
+
+void ui_set_font(int height_dp, int bold)
 {
     LOGFONTW lf;
+    int height_px = ui_dp(height_dp);
+    if (height_px < 10) height_px = 10;
     memset(&lf, 0, sizeof(lf));
-    lf.lfHeight = height;
+    lf.lfHeight = height_px;
     lf.lfWeight = bold ? FW_BOLD : FW_NORMAL;
     lf.lfCharSet = DEFAULT_CHARSET;
     lf.lfQuality = CLEARTYPE_QUALITY;
@@ -107,7 +188,7 @@ void ui_set_font(int height, int bold)
 }
 
 void ui_draw_text_rect(const UiRect* r, const wchar_t* text,
-                         COLORREF color, int font_h, int bold, UINT align)
+                         COLORREF color, int font_h_dp, int bold, UINT align)
 {
     RECT wr;
     if (!r || !text) return;
@@ -117,18 +198,20 @@ void ui_draw_text_rect(const UiRect* r, const wchar_t* text,
     wr.bottom = r->y + r->h;
     setbkmode(TRANSPARENT);
     settextcolor(color);
-    ui_set_font(font_h, bold);
+    ui_set_font(font_h_dp, bold);
     drawtext(text, &wr, align);
 }
 
-void ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius)
+void ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius_dp)
 {
+    int radius_px;
     if (!r) return;
+    radius_px = (radius_dp > 0) ? ui_dp(radius_dp) : 0;
     setfillcolor(fill);
     setlinecolor(border);
-    setlinestyle(PS_SOLID, 1);
-    if (radius > 0) {
-        fillroundrect(r->x, r->y, r->x + r->w, r->y + r->h, radius, radius);
+    setlinestyle(PS_SOLID, ui_dp_min1(1));
+    if (radius_px > 0) {
+        fillroundrect(r->x, r->y, r->x + r->w, r->y + r->h, radius_px, radius_px);
     } else {
         fillrectangle(r->x, r->y, r->x + r->w, r->y + r->h);
     }
@@ -249,11 +332,23 @@ void ui_apply_screen_mode(int mode, int render_w, int render_h,
     pop_style |= (LONG_PTR)WS_POPUP;
 
     if (mode == UI_SCREEN_WINDOWED) {
+        typedef BOOL (WINAPI *PfnAdjustWindowRectExForDpi)(LPRECT, DWORD, BOOL, DWORD, UINT);
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        PfnAdjustWindowRectExForDpi pAdjDpi = user32
+            ? (PfnAdjustWindowRectExForDpi)(void*)GetProcAddress(
+                user32, "AdjustWindowRectExForDpi")
+            : NULL;
         frame_r.left = 0;
         frame_r.top = 0;
         frame_r.right = 0;
         frame_r.bottom = 0;
-        AdjustWindowRectEx(&frame_r, (DWORD)win_style, FALSE, ex_style);
+        if (pAdjDpi) {
+            UINT dpi_arg = (target_mon->dpi >= 48 && target_mon->dpi <= 576)
+                         ? (UINT)target_mon->dpi : 96u;
+            pAdjDpi(&frame_r, (DWORD)win_style, FALSE, ex_style, dpi_arg);
+        } else {
+            AdjustWindowRectEx(&frame_r, (DWORD)win_style, FALSE, ex_style);
+        }
         frame_w = frame_r.right - frame_r.left;
         frame_h = frame_r.bottom - frame_r.top;
     }
@@ -309,6 +404,14 @@ void ui_apply_screen_mode(int mode, int render_w, int render_h,
     g_render.monitor_w = target_mon->width;
     g_render.monitor_h = target_mon->height;
     g_render.monitor_refresh_hz = target_mon->refresh_hz;
+    g_render.monitor_dpi = target_mon->dpi;
+    if (hwnd) {
+        int hd = display_monitor_query_hwnd_dpi(hwnd);
+        if (hd >= 48 && hd <= 576) {
+            g_render.monitor_dpi = hd;
+        }
+    }
+    recompute_ui_scale();
     g_cached_mon_hz = target_mon->refresh_hz;
     g_mon_hz_last_check_ms = ui_time_now_ms();
     frame_sync_timer_mode();

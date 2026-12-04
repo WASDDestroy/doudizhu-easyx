@@ -16,8 +16,9 @@ enum {
     ID_SET_SCREEN     = 206,
     ID_SET_MONITOR    = 207,
     ID_SET_RESOLUTION = 208,
-    ID_SET_BACK_MENU  = 209,
-    ID_SET_BACK_GAME  = 210
+    ID_SET_UI_SCALE   = 209,
+    ID_SET_BACK_MENU  = 210,
+    ID_SET_BACK_GAME  = 211
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -68,9 +69,15 @@ static void trigger_sfx_preview(PageSettings* ps, const AppState* app, int force
 
 static void draw_meter_bar(int x, int y, int w, int h, const wchar_t* label, int val, int muted)
 {
-    UiRect lbl_r = ui_rect_make(x, y, 110, h);
-    UiRect bar_r = ui_rect_make(x + 116, y + 6, w - 180, h - 12);
-    UiRect val_r = ui_rect_make(x + w - 58, y, 54, h);
+    int lbl_w = ui_dp(110);
+    int bar_x = x + ui_dp(116);
+    int bar_w = w - ui_dp(180);
+    int val_w = ui_dp(54);
+    int pad6 = ui_dp(6);
+    int pad4 = ui_dp(4);
+    UiRect lbl_r = ui_rect_make(x, y, lbl_w, h);
+    UiRect bar_r = ui_rect_make(bar_x, y + pad6, bar_w, h - pad6 * 2);
+    UiRect val_r = ui_rect_make(x + w - ui_dp(58), y, val_w, h);
     wchar_t vbuf[32];
     int fill_w;
 
@@ -79,8 +86,10 @@ static void draw_meter_bar(int x, int y, int w, int h, const wchar_t* label, int
     ui_draw_panel_box(&bar_r, RGB(42, 52, 70), UI_COL_BORDER, 4);
 
     fill_w = (muted ? 0 : val) * bar_r.w / 100;
-    if (fill_w > 4) {
-        UiRect fill_r = ui_rect_make(bar_r.x + 1, bar_r.y + 1, fill_w - 2, bar_r.h - 2);
+    if (fill_w > pad4) {
+        int o1 = ui_dp_min1(1);
+        UiRect fill_r = ui_rect_make(bar_r.x + o1, bar_r.y + o1,
+                                     fill_w - o1 * 2, bar_r.h - o1 * 2);
         ui_draw_panel_box(&fill_r, UI_COL_PRIMARY_BTN, UI_COL_PRIMARY_HOVER, 3);
     }
 
@@ -158,8 +167,11 @@ static void draw_multi_monitor_schematic(const UiRect* area_r,
         draw_h = area_r->h;
         draw_w = (int)((int64_t)area_r->h * virt_w / virt_h);
     }
-    if (draw_w < 20) draw_w = 20;
-    if (draw_h < 20) draw_h = 20;
+    {
+        int min_d = ui_dp(20);
+        if (draw_w < min_d) draw_w = min_d;
+        if (draw_h < min_d) draw_h = min_d;
+    }
     ox = area_r->x + (area_r->w - draw_w) / 2;
     oy = area_r->y + (area_r->h - draw_h) / 2;
 
@@ -169,15 +181,17 @@ static void draw_multi_monitor_schematic(const UiRect* area_r,
         int my = oy + (int)((int64_t)(mr->top - min_t) * draw_h / virt_h);
         int mr_x = ox + (int)((int64_t)(mr->right - min_l) * draw_w / virt_w);
         int mb_y = oy + (int)((int64_t)(mr->bottom - min_t) * draw_h / virt_h);
-        int mw = mr_x - mx - 4;
-        int mh = mb_y - my - 2;
+        int mw = mr_x - mx - ui_dp(4);
+        int mh = mb_y - my - ui_dp(2);
+        int min_mw = ui_dp(24);
+        int min_mh = ui_dp(20);
         UiRect mon_box;
         wchar_t num_buf[16];
         int is_active = (i == active_idx) ? 1 : 0;
 
-        if (mw < 24) mw = 24;
-        if (mh < 20) mh = 20;
-        mon_box = ui_rect_make(mx + 2, my + 1, mw, mh);
+        if (mw < min_mw) mw = min_mw;
+        if (mh < min_mh) mh = min_mh;
+        mon_box = ui_rect_make(mx + ui_dp_min1(2), my + ui_dp_min1(1), mw, mh);
 
         ui_draw_panel_box(&mon_box, RGB(18, 24, 34),
                           is_active ? UI_COL_ACCENT : UI_COL_BORDER, 4);
@@ -185,18 +199,21 @@ static void draw_multi_monitor_schematic(const UiRect* area_r,
         if (is_active) {
             UiRect win_r;
             if (screen_mode == UI_SCREEN_WINDOWED) {
+                int min_p = ui_dp(4);
                 int pad_x = mw / 5;
                 int pad_y = mh / 5;
-                if (pad_x < 4) pad_x = 4;
-                if (pad_y < 4) pad_y = 4;
+                if (pad_x < min_p) pad_x = min_p;
+                if (pad_y < min_p) pad_y = min_p;
                 win_r = ui_rect_make(mon_box.x + pad_x, mon_box.y + pad_y,
                                      mw - pad_x * 2, mh - pad_y * 2);
                 ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT, 2);
             } else if (screen_mode == UI_SCREEN_BORDERLESS) {
-                win_r = ui_rect_make(mon_box.x + 2, mon_box.y + 2, mw - 4, mh - 4);
+                int p2 = ui_dp_min1(2);
+                win_r = ui_rect_make(mon_box.x + p2, mon_box.y + p2, mw - p2 * 2, mh - p2 * 2);
                 ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, RGB(92, 206, 160), 1);
             } else {
-                win_r = ui_rect_make(mon_box.x + 1, mon_box.y + 1, mw - 2, mh - 2);
+                int p1 = ui_dp_min1(1);
+                win_r = ui_rect_make(mon_box.x + p1, mon_box.y + p1, mw - p1 * 2, mh - p1 * 2);
                 ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT_HOVER, 0);
             }
         }
@@ -218,36 +235,56 @@ static void settings_right_draw(const UiRect* r, void* user)
     const AppState* app;
     const PageSettings* ps;
     UiRect hdr_r, audio_box, video_box;
-    wchar_t buf[448];
+    int pad28 = ui_dp(28);
+    int pad18 = ui_dp(18);
+    int compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    int audio_y;
+    int audio_h;
+    int video_y;
+    int video_h;
+    wchar_t buf[512];
 
     if (!ctx || !ctx->app) return;
     app = ctx->app;
     ps = ctx->ps;
 
-    hdr_r = ui_rect_make(r->x + 28, r->y + 22, r->w - 56, 36);
+    hdr_r = ui_rect_make(r->x + pad28, r->y + ui_dp(compact ? 16 : 22),
+                         r->w - pad28 * 2, ui_dp(36));
     ui_draw_text_rect(&hdr_r, L"实时参数预览", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     /* Audio preview card */
-    audio_box = ui_rect_make(r->x + 28, r->y + 78, r->w - 56, 148);
+    audio_y = r->y + ui_dp(compact ? 58 : 78);
+    audio_h = ui_dp(compact ? 124 : 148);
+    audio_box = ui_rect_make(r->x + pad28, audio_y, r->w - pad28 * 2, audio_h);
     ui_draw_panel_box(&audio_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     {
-        UiRect title_r = ui_rect_make(audio_box.x + 18, audio_box.y + 12, audio_box.w - 36, 26);
+        int row_h = ui_dp(compact ? 26 : 30);
+        int row1_y = audio_box.y + ui_dp(compact ? 40 : 48);
+        int row2_y = audio_box.y + ui_dp(compact ? 74 : 88);
+        UiRect title_r = ui_rect_make(audio_box.x + pad18, audio_box.y + ui_dp(10),
+                                      audio_box.w - pad18 * 2, ui_dp(26));
         ui_draw_text_rect(&title_r, L"音频通道状态", UI_COL_ACCENT, 18, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        draw_meter_bar(audio_box.x + 18, audio_box.y + 48, audio_box.w - 36, 30,
+        draw_meter_bar(audio_box.x + pad18, row1_y, audio_box.w - pad18 * 2, row_h,
                        L"背景音乐:", app->settings.music_volume, app->settings.muted);
-        draw_meter_bar(audio_box.x + 18, audio_box.y + 88, audio_box.w - 36, 30,
+        draw_meter_bar(audio_box.x + pad18, row2_y, audio_box.w - pad18 * 2, row_h,
                        L"牌局音效:", app->settings.sfx_volume, app->settings.muted);
     }
 
     /* Display preview card */
-    video_box = ui_rect_make(r->x + 28, r->y + 244, r->w - 56, r->h - 272);
-    if (video_box.h < 220) video_box.h = 220;
+    video_y = audio_box.y + audio_box.h + ui_dp(compact ? 12 : 18);
+    video_h = (r->y + r->h - ui_dp(compact ? 18 : 28)) - video_y;
+    if (video_h < ui_dp(180)) video_h = ui_dp(180);
+    video_box = ui_rect_make(r->x + pad28, video_y, r->w - pad28 * 2, video_h);
     ui_draw_panel_box(&video_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     {
-        UiRect title_r = ui_rect_make(video_box.x + 18, video_box.y + 14, video_box.w - 36, 28);
-        UiRect info_r = ui_rect_make(video_box.x + 18, video_box.y + 46, video_box.w - 36, 136);
+        UiRect title_r = ui_rect_make(video_box.x + pad18, video_box.y + ui_dp(12),
+                                      video_box.w - pad18 * 2, ui_dp(28));
+        int info_y = video_box.y + ui_dp(44);
+        int info_h = ui_dp(152);
+        UiRect info_r = ui_rect_make(video_box.x + pad18, info_y,
+                                     video_box.w - pad18 * 2, info_h);
         UiRenderState rs;
         int sm = app->settings.screen_mode;
         int ae = app->settings.anim_enabled ? 1 : 0;
@@ -257,10 +294,16 @@ static void settings_right_draw(const UiRect* r, void* user)
         int mon_count = 1;
         int active_idx = 0;
         int is_auto;
+        int dpi_pct;
+        int eff_pct;
+        int schem_top;
+        int schem_avail_h;
         wchar_t mon_text[128];
         wchar_t fps_text[64];
 
         ui_render_get_state(&rs);
+        dpi_pct = (rs.monitor_dpi * 100 + 48) / 96;
+        eff_pct = (int)(rs.ui_scale * 100.0f + 0.5f);
         is_auto = (app->settings.monitor_idx < 0 &&
                    app->settings.monitor_device[0] == '\0') ? 1 : 0;
         if (ps && ps->monitors.count > 0) {
@@ -290,11 +333,12 @@ static void settings_right_draw(const UiRect* r, void* user)
         ui_draw_text_rect(&title_r, L"画面与显示配置", UI_COL_ACCENT, 18, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        swprintf(buf, 448,
+        swprintf(buf, 512,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"目标显示器: %ls (共 %d 台)\n"
                  L"渲染分辨率: %d x %d (%ls · %ls)\n"
                  L"窗口输出尺寸: %d x %d%ls\n"
+                 L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)\n"
                  L"帧率上限: %ls\n"
                  L"界面动画开关: %ls",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
@@ -305,40 +349,64 @@ static void settings_right_draw(const UiRect* r, void* user)
                  rs.scaled ? L"离屏缩放" : L"1:1 原生",
                  rs.display_w, rs.display_h,
                  (rs.scaled && (rs.viewport_x > 0 || rs.viewport_y > 0)) ? L" (等比黑边)" : L"",
+                 eff_pct,
+                 dpi_pct,
+                 app->settings.ui_scale_pct,
+                 rs.ui_scale_clamped ? L" · 已安全钳位" : L"",
+                 rs.logical_w,
+                 rs.logical_h,
                  fps_text,
                  ae ? L"开启" : L"关闭");
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
 
         /* Schematic monitor preview */
-        if (ps && ps->monitors.count >= 2) {
-            int area_w = video_box.w - 56;
-            UiRect area_r;
-            if (area_w > 380) area_w = 380;
-            if (area_w < 160) area_w = 160;
-            area_r = ui_rect_make(video_box.x + (video_box.w - area_w) / 2,
-                                  video_box.y + video_box.h - 118,
-                                  area_w, 104);
-            draw_multi_monitor_schematic(&area_r, &ps->monitors, active_idx, sm);
-        } else {
-            UiRect mon_r = ui_rect_make(video_box.x + video_box.w / 2 - 110,
-                                        video_box.y + video_box.h - 122, 220, 104);
-            UiRect win_r;
-            ui_draw_panel_box(&mon_r, RGB(18, 24, 34), UI_COL_BORDER, 8);
-            if (sm == UI_SCREEN_WINDOWED) {
-                win_r = ui_rect_make(mon_r.x + 28, mon_r.y + 18, mon_r.w - 56, mon_r.h - 36);
-                ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT, 4);
-                ui_draw_text_rect(&win_r, L"窗口模式", UI_COL_TEXT, 14, 1,
-                                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            } else if (sm == UI_SCREEN_BORDERLESS) {
-                win_r = ui_rect_make(mon_r.x + 4, mon_r.y + 4, mon_r.w - 8, mon_r.h - 8);
-                ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, RGB(92, 206, 160), 2);
-                ui_draw_text_rect(&win_r, L"无边框全屏", UI_COL_TEXT, 15, 1,
-                                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        schem_top = info_r.y + info_r.h + ui_dp(8);
+        schem_avail_h = (video_box.y + video_box.h - ui_dp(12)) - schem_top;
+        if (schem_avail_h >= ui_dp(52)) {
+            int schem_h = ui_dp(104);
+            int schem_y;
+            if (schem_h > schem_avail_h) schem_h = schem_avail_h;
+            schem_y = schem_top + (schem_avail_h - schem_h) / 2;
+
+            if (ps && ps->monitors.count >= 2) {
+                int area_w = video_box.w - ui_dp(56);
+                int max_aw = ui_dp(380);
+                int min_aw = ui_dp(160);
+                UiRect area_r;
+                if (area_w > max_aw) area_w = max_aw;
+                if (area_w < min_aw) area_w = min_aw;
+                area_r = ui_rect_make(video_box.x + (video_box.w - area_w) / 2,
+                                      schem_y, area_w, schem_h);
+                draw_multi_monitor_schematic(&area_r, &ps->monitors, active_idx, sm);
             } else {
-                win_r = ui_rect_make(mon_r.x + 2, mon_r.y + 2, mon_r.w - 4, mon_r.h - 4);
-                ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT_HOVER, 0);
-                ui_draw_text_rect(&win_r, L"独占式全屏", UI_COL_ACCENT_HOVER, 15, 1,
-                                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                int mw = ui_dp(220);
+                UiRect mon_r = ui_rect_make(video_box.x + (video_box.w - mw) / 2,
+                                            schem_y, mw, schem_h);
+                UiRect win_r;
+                ui_draw_panel_box(&mon_r, RGB(18, 24, 34), UI_COL_BORDER, 8);
+                if (sm == UI_SCREEN_WINDOWED) {
+                    int px = ui_dp(28), py = ui_dp(18);
+                    if (py * 2 >= mon_r.h - ui_dp(16)) py = mon_r.h / 5;
+                    win_r = ui_rect_make(mon_r.x + px, mon_r.y + py,
+                                         mon_r.w - px * 2, mon_r.h - py * 2);
+                    ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT, 4);
+                    ui_draw_text_rect(&win_r, L"窗口模式", UI_COL_TEXT, 14, 1,
+                                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else if (sm == UI_SCREEN_BORDERLESS) {
+                    int p4 = ui_dp_min1(4);
+                    win_r = ui_rect_make(mon_r.x + p4, mon_r.y + p4,
+                                         mon_r.w - p4 * 2, mon_r.h - p4 * 2);
+                    ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, RGB(92, 206, 160), 2);
+                    ui_draw_text_rect(&win_r, L"无边框全屏", UI_COL_TEXT, 15, 1,
+                                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    int p2 = ui_dp_min1(2);
+                    win_r = ui_rect_make(mon_r.x + p2, mon_r.y + p2,
+                                         mon_r.w - p2 * 2, mon_r.h - p2 * 2);
+                    ui_draw_panel_box(&win_r, UI_COL_TABLE_FELT, UI_COL_ACCENT_HOVER, 0);
+                    ui_draw_text_rect(&win_r, L"独占式全屏", UI_COL_ACCENT_HOVER, 15, 1,
+                                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
             }
         }
     }
@@ -376,6 +444,11 @@ void page_settings_init(PageSettings* ps, AppState* app)
     refresh_monitor_dropdown(ps, app);
     widget_dropdown_init(&ps->dd_resolution, zero, L"渲染分辨率",
                          res_opts, UI_RESOLUTION_COUNT, app->settings.resolution_idx);
+    widget_slider_init(&ps->sld_ui_scale, zero, L"界面缩放比例",
+                       DISPLAY_UI_SCALE_MIN_PCT, DISPLAY_UI_SCALE_MAX_PCT,
+                       app->settings.ui_scale_pct);
+    widget_slider_set_step(&ps->sld_ui_scale, DISPLAY_UI_SCALE_STEP_PCT);
+    widget_slider_set_suffix(&ps->sld_ui_scale, L"%");
     widget_button_init(&ps->btn_back_menu, zero, L"返回主菜单", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&ps->btn_back_game, zero, L"返回游戏", WIDGET_BTN_STYLE_PRIMARY);
 
@@ -386,7 +459,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_FPS_LIMIT, &ps->dd_fps_limit, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_SCREEN, &ps->dd_screen_mode, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 50, 8);
-    menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 50, 12);
+    menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 50, 8);
+    menu_scaffold_add_slider(&ps->sc, ID_SET_UI_SCALE, &ps->sld_ui_scale, 44, 10);
 
     page_settings_set_return_page(ps, PAGE_MENU, app->win_w, app->win_h);
 }
@@ -437,6 +511,8 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->dd_resolution.expanded = 0;
     ps->dd_resolution.hover_idx = -1;
     ps->dd_resolution.scroll_offset = 0;
+    ps->sld_ui_scale.value = display_ui_scale_sanitize_pct(app->settings.ui_scale_pct);
+    ps->sld_ui_scale.dragging = 0;
     ps->sld_music.dragging = 0;
     ps->sld_sfx.dragging = 0;
     ps->btn_back_menu.pressed = 0;
@@ -445,11 +521,18 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     widget_hover_reset(&ps->btn_back_game.hover);
     ps->sfx_preview_dirty = 0;
     ps->settings_dirty = 0;
+    ps->ui_scale_pending_apply = 0;
 }
 
 static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
                                             SettingsAction act)
 {
+    if (ps->ui_scale_pending_apply) {
+        ps->ui_scale_pending_apply = 0;
+        ps->sld_ui_scale.dragging = 0;
+        ui_apply_ui_scale(app->settings.ui_scale_pct);
+        ps->settings_dirty = 1;
+    }
     if (ps->settings_dirty) {
         settings_store_save(&app->settings);
         ps->settings_dirty = 0;
@@ -573,6 +656,11 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             refresh_monitor_dropdown(ps, app);
             return SETTINGS_ACT_RESIZED;
         }
+        case ID_SET_UI_SCALE:
+            app->settings.ui_scale_pct = display_ui_scale_sanitize_pct(ps->sld_ui_scale.value);
+            ps->ui_scale_pending_apply = 1;
+            ps->settings_dirty = 1;
+            break;
         case ID_SET_BACK_MENU:
             return leave_settings_action(ps, app, SETTINGS_ACT_BACK);
         case ID_SET_BACK_GAME:
@@ -586,10 +674,19 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
         if (ps->sfx_preview_dirty) {
             trigger_sfx_preview(ps, app, 1);
         }
-        if (ps->settings_dirty) {
+        if (ps->settings_dirty && !ps->ui_scale_pending_apply) {
             settings_store_save(&app->settings);
             ps->settings_dirty = 0;
         }
+    }
+
+    if (ps->ui_scale_pending_apply && !ps->sld_ui_scale.dragging) {
+        ps->ui_scale_pending_apply = 0;
+        ui_apply_ui_scale(app->settings.ui_scale_pct);
+        settings_store_save(&app->settings);
+        ps->settings_dirty = 0;
+        sound_play(SND_CLICK);
+        return SETTINGS_ACT_RESIZED;
     }
 
     return SETTINGS_ACT_NONE;

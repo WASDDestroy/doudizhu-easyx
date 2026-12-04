@@ -33,11 +33,18 @@ static void dropdown_set_hover_idx(WidgetDropdown* d, int new_idx, int mx, int m
     d->hover_idx = new_idx;
 }
 
+static int dropdown_item_height(void)
+{
+    int h = ui_dp(30);
+    return (h < 18) ? 18 : h;
+}
+
 static UiRect dropdown_box_rect(const WidgetDropdown* d)
 {
-    int top_off = (d->label[0] != L'\0') ? 22 : 0;
+    int top_off = (d->label[0] != L'\0') ? ui_dp(22) : 0;
+    int min_h = ui_dp(28);
     int h = d->rect.h - top_off;
-    if (h < 28) h = 28;
+    if (h < min_h) h = min_h;
     return ui_rect_make(d->rect.x, d->rect.y + top_off, d->rect.w, h);
 }
 
@@ -69,7 +76,9 @@ static void dropdown_popup_layout(const WidgetDropdown* d, UiRect* out_pop, int*
 {
     UiRect box = dropdown_box_rect(d);
     UiRenderState rs;
-    int item_h = 30;
+    int item_h = dropdown_item_height();
+    int margin = ui_dp(8);
+    int gap = ui_dp_min1(2);
     int limit_h;
     int space_below;
     int space_above;
@@ -88,43 +97,43 @@ static void dropdown_popup_layout(const WidgetDropdown* d, UiRect* out_pop, int*
     desired_h = desired_vis * item_h;
 
     if (limit_h > 0) {
-        space_below = limit_h - 8 - (box.y + box.h + 2);
-        space_above = (box.y - 2) - 8;
+        space_below = limit_h - margin - (box.y + box.h + gap);
+        space_above = (box.y - gap) - margin;
         if (space_below < 0) space_below = 0;
         if (space_above < 0) space_above = 0;
 
         if (desired_vis == 0) {
             vis = 0;
-            pop_y = box.y + box.h + 2;
+            pop_y = box.y + box.h + gap;
         } else if (space_below >= desired_h) {
             vis = desired_vis;
-            pop_y = box.y + box.h + 2;
+            pop_y = box.y + box.h + gap;
         } else if (space_above >= desired_h) {
             vis = desired_vis;
-            pop_y = box.y - 2 - desired_h;
+            pop_y = box.y - gap - desired_h;
         } else if (space_above >= space_below) {
             vis = space_above / item_h;
             if (vis < 1) vis = 1;
             if (vis > desired_vis) vis = desired_vis;
-            pop_y = box.y - 2 - vis * item_h;
+            pop_y = box.y - gap - vis * item_h;
         } else {
             vis = space_below / item_h;
             if (vis < 1) vis = 1;
             if (vis > desired_vis) vis = desired_vis;
-            pop_y = box.y + box.h + 2;
+            pop_y = box.y + box.h + gap;
         }
 
         pop_h = vis * item_h;
-        if (pop_y + pop_h > limit_h - 8) {
-            pop_y = limit_h - 8 - pop_h;
+        if (pop_y + pop_h > limit_h - margin) {
+            pop_y = limit_h - margin - pop_h;
         }
-        if (pop_y < 8) {
-            pop_y = 8;
+        if (pop_y < margin) {
+            pop_y = margin;
         }
     } else {
         vis = desired_vis;
         pop_h = vis * item_h;
-        pop_y = box.y + box.h + 2;
+        pop_y = box.y + box.h + gap;
     }
 
     if (out_pop) *out_pop = ui_rect_make(box.x, pop_y, box.w, pop_h);
@@ -165,7 +174,7 @@ int widget_dropdown_handle(WidgetDropdown* d, const ExMessage* msg)
     int vis = 0;
     int scrollable;
     int track_x;
-    int item_h = 30;
+    int item_h = dropdown_item_height();
 
     if (!d || !msg || !d->enabled) {
         if (d) {
@@ -179,7 +188,7 @@ int widget_dropdown_handle(WidgetDropdown* d, const ExMessage* msg)
     box = dropdown_box_rect(d);
     dropdown_popup_layout(d, &pop, &vis);
     scrollable = (d->option_count > vis) ? 1 : 0;
-    track_x = pop.x + pop.w - 14;
+    track_x = pop.x + pop.w - ui_dp(14);
     d->scroll_offset = dropdown_clamp_scroll(d->scroll_offset, d->option_count, vis);
 
     if (msg->message == WM_MOUSEWHEEL && d->expanded) {
@@ -275,7 +284,7 @@ void widget_dropdown_draw_base(const WidgetDropdown* d)
     if (!d) return;
 
     if (d->label[0] != L'\0') {
-        UiRect lbl_r = ui_rect_make(d->rect.x + 2, d->rect.y, d->rect.w, 20);
+        UiRect lbl_r = ui_rect_make(d->rect.x + ui_dp(2), d->rect.y, d->rect.w, ui_dp(20));
         ui_draw_text_rect(&lbl_r, d->label,
                           d->enabled ? UI_COL_TEXT : UI_COL_TEXT_MUTED,
                           16, 0, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -291,7 +300,7 @@ void widget_dropdown_draw_base(const WidgetDropdown* d)
     if (d->hover.has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
-        gp.corner_r = 3;
+        gp.corner_r = ui_dp(3);
         gp.inclusive_end = 1;
         gp.match_count = d->expanded ? 1 : 2;
         gp.match_cols[0] = UI_COL_BTN;
@@ -302,22 +311,24 @@ void widget_dropdown_draw_base(const WidgetDropdown* d)
     if (d->selected >= 0 && d->selected < d->option_count && d->options[d->selected]) {
         cur_text = d->options[d->selected];
     }
-    text_r = ui_rect_make(box.x + 10, box.y, box.w - 34, box.h);
+    text_r = ui_rect_make(box.x + ui_dp(10), box.y, box.w - ui_dp(34), box.h);
     ui_draw_text_rect(&text_r, cur_text, UI_COL_TEXT,
                       17, 0, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     /* Dropdown indicator triangle */
     {
-        int cx = box.x + box.w - 16;
+        int cx = box.x + box.w - ui_dp(16);
         int cy = box.y + box.h / 2;
+        int ax = ui_dp_min1(5);
+        int ay = ui_dp_min1(3);
         if (d->expanded) {
-            arrow[0].x = cx - 5; arrow[0].y = cy + 3;
-            arrow[1].x = cx + 5; arrow[1].y = cy + 3;
-            arrow[2].x = cx;     arrow[2].y = cy - 3;
+            arrow[0].x = cx - ax; arrow[0].y = cy + ay;
+            arrow[1].x = cx + ax; arrow[1].y = cy + ay;
+            arrow[2].x = cx;      arrow[2].y = cy - ay;
         } else {
-            arrow[0].x = cx - 5; arrow[0].y = cy - 3;
-            arrow[1].x = cx + 5; arrow[1].y = cy - 3;
-            arrow[2].x = cx;     arrow[2].y = cy + 3;
+            arrow[0].x = cx - ax; arrow[0].y = cy - ay;
+            arrow[1].x = cx + ax; arrow[1].y = cy - ay;
+            arrow[2].x = cx;      arrow[2].y = cy + ay;
         }
         setfillcolor(UI_COL_ACCENT);
         solidpolygon(arrow, 3);
@@ -331,7 +342,10 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
     int scrollable;
     int scroll;
     int row;
-    int item_h = 30;
+    int item_h = dropdown_item_height();
+    int pad2 = ui_dp_min1(2);
+    int pad8 = ui_dp(8);
+    int r4 = ui_dp_min1(4);
     double now;
 
     if (!d || !d->expanded || d->option_count <= 0) return;
@@ -346,10 +360,10 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
 
     for (row = 0; row < vis; ++row) {
         int i = scroll + row;
-        int right_pad = scrollable ? 14 : 0;
-        UiRect item_r = ui_rect_make(pop.x + 2, pop.y + row * item_h + 1,
-                                     pop.w - 4 - right_pad, item_h - 2);
-        UiRect txt_r = ui_rect_make(item_r.x + 8, item_r.y, item_r.w - 16, item_r.h);
+        int right_pad = scrollable ? ui_dp(14) : 0;
+        UiRect item_r = ui_rect_make(pop.x + pad2, pop.y + row * item_h + 1,
+                                     pop.w - pad2 * 2 - right_pad, item_h - 2);
+        UiRect txt_r = ui_rect_make(item_r.x + pad8, item_r.y, item_r.w - pad8 * 2, item_r.h);
         COLORREF base_col = (i == d->selected) ? RGB(40, 82, 72) : RGB(34, 44, 62);
         float item_glow;
 
@@ -357,7 +371,7 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
 
         if (i == d->selected) {
             setfillcolor(base_col);
-            solidroundrect(item_r.x, item_r.y, item_r.x + item_r.w, item_r.y + item_r.h, 4, 4);
+            solidroundrect(item_r.x, item_r.y, item_r.x + item_r.w, item_r.y + item_r.h, r4, r4);
         }
 
         item_glow = widget_hover_eval(&d->item_hover[i], d->enabled, now);
@@ -365,7 +379,7 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
             WidgetGlowParams gp;
             float peak = (i == d->selected) ? WIDGET_GLOW_ALPHA_PRIMARY : WIDGET_GLOW_ALPHA_DEFAULT;
             widget_glow_params_init(&gp, item_glow * peak);
-            gp.corner_r = 2;
+            gp.corner_r = ui_dp(2);
             gp.inclusive_end = 1;
             gp.match_count = 1;
             gp.match_cols[0] = base_col;
@@ -379,22 +393,27 @@ void widget_dropdown_draw_popup(const WidgetDropdown* d)
     }
 
     if (scrollable) {
-        UiRect track_r = ui_rect_make(pop.x + pop.w - 12, pop.y + 4, 8, pop.h - 8);
+        int tr_w = ui_dp(8);
+        int tr_pad = ui_dp(4);
+        int min_th = ui_dp(24);
+        int r3 = ui_dp_min1(3);
+        UiRect track_r = ui_rect_make(pop.x + pop.w - ui_dp(12), pop.y + tr_pad,
+                                      tr_w, pop.h - tr_pad * 2);
         int max_scroll = d->option_count - vis;
         int thumb_h = (track_r.h * vis) / d->option_count;
         int travel;
         int thumb_y;
-        if (thumb_h < 24) thumb_h = 24;
+        if (thumb_h < min_th) thumb_h = min_th;
         if (thumb_h > track_r.h) thumb_h = track_r.h;
         travel = track_r.h - thumb_h;
         thumb_y = track_r.y + ((max_scroll > 0) ? (travel * scroll) / max_scroll : 0);
 
         setfillcolor(RGB(24, 32, 46));
         solidroundrect(track_r.x, track_r.y,
-                       track_r.x + track_r.w, track_r.y + track_r.h, 4, 4);
+                       track_r.x + track_r.w, track_r.y + track_r.h, r4, r4);
 
         setfillcolor(UI_COL_BORDER);
         solidroundrect(track_r.x + 1, thumb_y,
-                       track_r.x + track_r.w - 1, thumb_y + thumb_h, 3, 3);
+                       track_r.x + track_r.w - 1, thumb_y + thumb_h, r3, r3);
     }
 }

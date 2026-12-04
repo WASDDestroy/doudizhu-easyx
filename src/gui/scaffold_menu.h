@@ -18,15 +18,18 @@ typedef struct {
     WidgetKind kind;
     void*      ptr;
     int        id;
-    int        height;
-    int        gap_after;
+    int        height;    /* DP */
+    int        gap_after; /* DP */
 } MenuScaffoldItem;
 
 typedef struct {
     wchar_t          title[64];
     wchar_t          subtitle[96];
     UiRect           left_panel;
+    UiRect           left_clip_rect;
     UiRect           right_panel;
+    int              scroll_y;
+    int              max_scroll_y;
     MenuScaffoldItem items[MENU_SCAFFOLD_MAX_ITEMS];
     int              item_count;
     MenuRightDrawFn  right_draw;

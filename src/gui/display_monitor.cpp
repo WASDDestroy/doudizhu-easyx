@@ -115,6 +115,7 @@ static BOOL CALLBACK monitor_enum_proc(HMONITOR hmon, HDC hdc, LPRECT lprc, LPAR
     item->work_rect.right     = mi.rcWork.right;
     item->work_rect.bottom    = mi.rcWork.bottom;
     item->refresh_hz          = query_device_refresh_hz(mi.szDevice);
+    item->dpi                 = display_monitor_query_dpi(hmon);
     wide_to_utf8_buf(mi.szDevice, item->device_name, DISPLAY_DEVICE_NAME_CAP);
 
     return TRUE;
@@ -141,6 +142,9 @@ void display_monitor_finalize_list(DisplayMonitorList* list)
         m->height = h;
         if (m->refresh_hz < 24 || m->refresh_hz > 1000) {
             m->refresh_hz = 60;
+        }
+        if (m->dpi < 48 || m->dpi > 576) {
+            m->dpi = 96;
         }
         m->device_name[DISPLAY_DEVICE_NAME_CAP - 1] = '\0';
     }
@@ -200,6 +204,7 @@ void display_monitor_enumerate(DisplayMonitorList* out_list)
         m->work_rect.right = wa.right;
         m->work_rect.bottom = wa.bottom;
         m->refresh_hz = query_device_refresh_hz(NULL);
+        m->dpi = display_monitor_query_dpi(NULL);
         strncpy(m->device_name, "DISPLAY1", DISPLAY_DEVICE_NAME_CAP - 1);
         m->device_name[DISPLAY_DEVICE_NAME_CAP - 1] = '\0';
         out_list->count = 1;
@@ -404,4 +409,226 @@ const wchar_t* display_resolution_aspect(int idx)
 {
     if (idx < 0 || idx >= DISPLAY_RESOLUTION_COUNT) idx = 0;
     return k_display_res_presets[idx].aspect;
+}
+
+typedef BOOL (WINAPI *PfnSetProcessDpiAwarenessContext)(HANDLE);
+typedef BOOL (WINAPI *PfnSetProcessDPIAware)(void);
+typedef HRESULT (WINAPI *PfnSetProcessDpiAwareness)(int);
+typedef HRESULT (WINAPI *PfnGetDpiForMonitor)(HMONITOR, int, UINT*, UINT*);
+typedef UINT (WINAPI *PfnGetDpiForSystem)(void);
+typedef UINT (WINAPI *PfnGetDpiForWindow)(HWND);
+
+static HMODULE get_shcore_module(void)
+{
+    static HMODULE s_shcore = NULL;
+    static int s_tried = 0;
+    if (!s_tried) {
+        s_shcore = GetModuleHandleW(L"shcore.dll");
+        if (!s_shcore) {
+            s_shcore = LoadLibraryW(L"shcore.dll");
+        }
+        s_tried = 1;
+    }
+    return s_shcore;
+}
+
+void display_enable_dpi_awareness(void)
+{
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    HMODULE shcore;
+
+    if (user32) {
+        PfnSetProcessDpiAwarenessContext pSetCtx =
+            (PfnSetProcessDpiAwarenessContext)(void*)GetProcAddress(
+                user32, "SetProcessDpiAwarenessContext");
+        if (pSetCtx) {
+            /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4, fallback -3 */
+            if (pSetCtx((HANDLE)(intptr_t)-4)) return;
+            if (pSetCtx((HANDLE)(intptr_t)-3)) return;
+        }
+    }
+
+    shcore = get_shcore_module();
+    if (shcore) {
+        PfnSetProcessDpiAwareness pSetAware =
+            (PfnSetProcessDpiAwareness)(void*)GetProcAddress(
+                shcore, "SetProcessDpiAwareness");
+        if (pSetAware) {
+            /* PROCESS_PER_MONITOR_DPI_AWARE = 2 */
+            if (SUCCEEDED(pSetAware(2))) return;
+        }
+    }
+
+    if (user32) {
+        PfnSetProcessDPIAware pSetLegacy =
+            (PfnSetProcessDPIAware)(void*)GetProcAddress(
+                user32, "SetProcessDPIAware");
+        if (pSetLegacy) {
+            pSetLegacy();
+        }
+    }
+}
+
+int display_monitor_query_dpi(HMONITOR hmon)
+{
+    HMODULE shcore;
+    HMODULE user32;
+    HDC hdc;
+
+    if (hmon) {
+        shcore = get_shcore_module();
+        if (shcore) {
+            PfnGetDpiForMonitor pGetDpiForMonitor =
+                (PfnGetDpiForMonitor)(void*)GetProcAddress(
+                    shcore, "GetDpiForMonitor");
+            if (pGetDpiForMonitor) {
+                UINT dx = 0;
+                UINT dy = 0;
+                /* MDT_EFFECTIVE_DPI = 0 */
+                if (SUCCEEDED(pGetDpiForMonitor(hmon, 0, &dx, &dy))) {
+                    if (dx >= 48 && dx <= 576) {
+                        return (int)dx;
+                    }
+                }
+            }
+        }
+    }
+
+    user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        PfnGetDpiForSystem pGetSysDpi =
+            (PfnGetDpiForSystem)(void*)GetProcAddress(user32, "GetDpiForSystem");
+        if (pGetSysDpi) {
+            UINT d = pGetSysDpi();
+            if (d >= 48 && d <= 576) {
+                return (int)d;
+            }
+        }
+    }
+
+    hdc = GetDC(NULL);
+    if (hdc) {
+        int d = GetDeviceCaps(hdc, LOGPIXELSX);
+        ReleaseDC(NULL, hdc);
+        if (d >= 48 && d <= 576) {
+            return d;
+        }
+    }
+    return 96;
+}
+
+int display_monitor_query_hwnd_dpi(HWND hwnd)
+{
+    HMODULE user32;
+    HMONITOR hmon;
+
+    if (hwnd) {
+        user32 = GetModuleHandleW(L"user32.dll");
+        if (user32) {
+            PfnGetDpiForWindow pGetWinDpi =
+                (PfnGetDpiForWindow)(void*)GetProcAddress(user32, "GetDpiForWindow");
+            if (pGetWinDpi) {
+                UINT d = pGetWinDpi(hwnd);
+                if (d >= 48 && d <= 576) {
+                    return (int)d;
+                }
+            }
+        }
+        hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (hmon) {
+            return display_monitor_query_dpi(hmon);
+        }
+    }
+    return display_monitor_query_dpi(NULL);
+}
+
+int display_ui_scale_sanitize_pct(int pct)
+{
+    int snapped;
+    if (pct <= DISPLAY_UI_SCALE_MIN_PCT) return DISPLAY_UI_SCALE_MIN_PCT;
+    if (pct >= DISPLAY_UI_SCALE_MAX_PCT) return DISPLAY_UI_SCALE_MAX_PCT;
+    snapped = ((pct + DISPLAY_UI_SCALE_STEP_PCT / 2) / DISPLAY_UI_SCALE_STEP_PCT) *
+              DISPLAY_UI_SCALE_STEP_PCT;
+    if (snapped < DISPLAY_UI_SCALE_MIN_PCT) snapped = DISPLAY_UI_SCALE_MIN_PCT;
+    if (snapped > DISPLAY_UI_SCALE_MAX_PCT) snapped = DISPLAY_UI_SCALE_MAX_PCT;
+    return snapped;
+}
+
+void display_ui_scale_compute(int render_w, int render_h,
+                              int monitor_dpi, int user_pct,
+                              DisplayUiScaleInfo* out)
+{
+    float max_w;
+    float max_h;
+    float max_safe;
+    float eff;
+    int clamped = 0;
+
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+
+    if (render_w < 1) render_w = 1280;
+    if (render_h < 1) render_h = 720;
+    if (monitor_dpi < 48 || monitor_dpi > 576) monitor_dpi = 96;
+    user_pct = display_ui_scale_sanitize_pct(user_pct);
+
+    out->monitor_dpi = monitor_dpi;
+    out->dpi_pct = (monitor_dpi * 100 + 48) / 96;
+    out->user_pct = user_pct;
+    out->dpi_scale = (float)monitor_dpi / 96.0f;
+    out->user_scale = (float)user_pct / 100.0f;
+    out->raw_scale = out->dpi_scale * out->user_scale;
+
+    max_w = (float)render_w / (float)DISPLAY_UI_MIN_LOGICAL_W;
+    max_h = (float)render_h / (float)DISPLAY_UI_MIN_LOGICAL_H;
+    max_safe = (max_w < max_h) ? max_w : max_h;
+    if (max_safe < DISPLAY_UI_SCALE_MIN_F) max_safe = DISPLAY_UI_SCALE_MIN_F;
+    if (max_safe > DISPLAY_UI_SCALE_MAX_F) max_safe = DISPLAY_UI_SCALE_MAX_F;
+    out->max_safe_scale = max_safe;
+
+    eff = out->raw_scale;
+    if (eff < DISPLAY_UI_SCALE_MIN_F) {
+        eff = DISPLAY_UI_SCALE_MIN_F;
+        clamped = 1;
+    }
+    if (eff > DISPLAY_UI_SCALE_MAX_F) {
+        eff = DISPLAY_UI_SCALE_MAX_F;
+        clamped = 1;
+    }
+    if (eff > max_safe + 0.0001f) {
+        eff = max_safe;
+        clamped = 1;
+    }
+
+    out->effective_scale = eff;
+    out->effective_pct = (int)(eff * 100.0f + 0.5f);
+    out->clamped = clamped;
+    out->logical_w = (int)((float)render_w / eff + 0.5f);
+    out->logical_h = (int)((float)render_h / eff + 0.5f);
+}
+
+int display_dp_to_px(int dp, float scale)
+{
+    float v;
+    if (dp == 0) return 0;
+    if (scale <= 0.0f) scale = 1.0f;
+    v = (float)dp * scale;
+    return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
+}
+
+int display_dp_to_px_min1(int dp, float scale)
+{
+    int px;
+    if (dp <= 0) return 0;
+    px = display_dp_to_px(dp, scale);
+    return (px < 1) ? 1 : px;
+}
+
+int display_px_to_dp(int px, float scale)
+{
+    float v;
+    if (px == 0) return 0;
+    if (scale <= 0.0f) scale = 1.0f;
+    v = (float)px / scale;
+    return (v >= 0.0f) ? (int)(v + 0.5f) : (int)(v - 0.5f);
 }

@@ -76,62 +76,80 @@ static void sync_join_controls(PageMenu* pm)
 
 static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
 {
-    int pad = 28;
+    int compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    int pad = ui_dp(28);
     int col_w = (r->w - pad * 3) / 2;
-    int card_top = r->y + 132;
-    int card_h = r->h - 196;
+    int card_top = r->y + ui_dp(compact ? 106 : 132);
+    int card_h = r->h - ui_dp(compact ? 156 : 196);
+    int min_ch = ui_dp(210);
+    int pad18 = ui_dp(18);
+    int btn_h = ui_dp(compact ? 36 : 40);
+    int start_h = ui_dp(compact ? 40 : 46);
+    int start_off = ui_dp(compact ? 48 : 60);
 
-    if (card_h < 220) card_h = 220;
+    if (card_h < min_ch) card_h = min_ch;
 
     widget_button_init(&pm->btn_lan_close,
-                       ui_rect_make(r->x + r->w - 134, r->y + 22, 108, 36),
+                       ui_rect_make(r->x + r->w - ui_dp(134), r->y + ui_dp(compact ? 16 : 22),
+                                    ui_dp(108), ui_dp(36)),
                        L"返回主视觉", 0);
     widget_button_init(&pm->btn_edit_nick,
-                       ui_rect_make(r->x + pad, r->y + 74, 150, 36),
+                       ui_rect_make(r->x + pad, r->y + ui_dp(compact ? 60 : 74),
+                                    ui_dp(150), ui_dp(36)),
                        L"修改我的昵称", 0);
 
     /* Left card: Host room */
     {
         int lx = r->x + pad;
+        int y_bot = card_top + ui_dp(compact ? 90 : 114);
+        int y_port = card_top + ui_dp(compact ? 134 : 166);
         wchar_t bot_lbl[64];
         wcsncpy(bot_lbl, pm->btn_bot_cycle.label, 63);
         bot_lbl[63] = L'\0';
         widget_button_init(&pm->btn_bot_cycle,
-                           ui_rect_make(lx + 18, card_top + 114, col_w - 36, 40),
+                           ui_rect_make(lx + pad18, y_bot, col_w - pad18 * 2, btn_h),
                            bot_lbl, 0);
         widget_button_init(&pm->btn_host_port,
-                           ui_rect_make(lx + 18, card_top + 166, col_w - 36, 40),
+                           ui_rect_make(lx + pad18, y_port, col_w - pad18 * 2, btn_h),
                            L"修改监听端口", 0);
         widget_button_init(&pm->btn_host_start,
-                           ui_rect_make(lx + 18, card_top + card_h - 60, col_w - 36, 46),
+                           ui_rect_make(lx + pad18, card_top + card_h - start_off,
+                                        col_w - pad18 * 2, start_h),
                            L"创建并进入房间", 1);
     }
 
     /* Right card: Join room + LAN scanner */
     {
         int rx = r->x + pad * 2 + col_w;
-        int inner_w = col_w - 36;
-        int half_w = (inner_w - 10) / 2;
-        int list_h = card_h - 184 - 72;
+        int inner_w = col_w - pad18 * 2;
+        int gap10 = ui_dp(10);
+        int half_w = (inner_w - gap10) / 2;
+        int y_ip = card_top + ui_dp(compact ? 78 : 96);
+        int jbtn_h = ui_dp(compact ? 34 : 36);
+        int y_scan = card_top + ui_dp(compact ? 118 : 140);
+        int y_list = card_top + ui_dp(compact ? 158 : 184);
+        int list_h = (card_top + card_h - start_off - ui_dp(8)) - y_list;
+        int min_lh = ui_dp(60);
         wchar_t scan_lbl[64];
 
-        if (list_h < 84) list_h = 84;
+        if (list_h < min_lh) list_h = min_lh;
         wcsncpy(scan_lbl, pm->btn_lan_scan.label, 63);
         scan_lbl[63] = L'\0';
 
         widget_button_init(&pm->btn_join_ip,
-                           ui_rect_make(rx + 18, card_top + 96, half_w, 36),
+                           ui_rect_make(rx + pad18, y_ip, half_w, jbtn_h),
                            L"输入主机 IP", 0);
         widget_button_init(&pm->btn_join_port,
-                           ui_rect_make(rx + 18 + half_w + 10, card_top + 96,
-                                        inner_w - half_w - 10, 36),
+                           ui_rect_make(rx + pad18 + half_w + gap10, y_ip,
+                                        inner_w - half_w - gap10, jbtn_h),
                            L"修改端口", 0);
         widget_button_init(&pm->btn_lan_scan,
-                           ui_rect_make(rx + 18, card_top + 140, inner_w, 36),
+                           ui_rect_make(rx + pad18, y_scan, inner_w, jbtn_h),
                            scan_lbl[0] ? scan_lbl : L"扫描局域网游戏 (9527)", 0);
-        pm->scan_list_rect = ui_rect_make(rx + 18, card_top + 184, inner_w, list_h);
+        pm->scan_list_rect = ui_rect_make(rx + pad18, y_list, inner_w, list_h);
         widget_button_init(&pm->btn_join_start,
-                           ui_rect_make(rx + 18, card_top + card_h - 60, inner_w, 46),
+                           ui_rect_make(rx + pad18, card_top + card_h - start_off,
+                                        inner_w, start_h),
                            L"连接并加入房间", 1);
     }
     sync_join_controls(pm);
@@ -141,11 +159,25 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
 {
     int cx = r->x + r->w / 2;
     int cy = r->y + r->h / 2;
-    UiRect inner = ui_rect_make(r->x + 22, r->y + 22, r->w - 44, r->h - 44);
+    int pad22 = ui_dp(22);
+    UiRect inner = ui_rect_make(r->x + pad22, r->y + pad22,
+                                r->w - pad22 * 2, r->h - pad22 * 2);
+    int compact = (ui_px_to_dp(inner.h) < 460) ? 1 : 0;
     UiRect title_r, sub_r;
 
     if (pm->has_hero_img) {
-        putimage(inner.x, inner.y, &g_hero_img);
+        HDC dst_dc = GetImageHDC(GetWorkingImage());
+        HDC src_dc = GetImageHDC((IMAGE*)&g_hero_img);
+        int sw = ((IMAGE*)&g_hero_img)->getwidth();
+        int sh = ((IMAGE*)&g_hero_img)->getheight();
+        if (dst_dc && src_dc && sw > 0 && sh > 0) {
+            SetStretchBltMode(dst_dc, HALFTONE);
+            SetBrushOrgEx(dst_dc, 0, 0, NULL);
+            StretchBlt(dst_dc, inner.x, inner.y, inner.w, inner.h,
+                       src_dc, 0, 0, sw, sh, SRCCOPY);
+        } else {
+            putimage(inner.x, inner.y, &g_hero_img);
+        }
         return;
     }
 
@@ -153,47 +185,60 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
     ui_draw_panel_box(&inner, RGB(20, 48, 36), RGB(62, 118, 86), 14);
 
     /* Decorative radial frame */
-    setlinecolor(RGB(44, 102, 72));
-    setlinestyle(PS_SOLID, 2);
-    roundrect(inner.x + 14, inner.y + 14,
-              inner.x + inner.w - 14, inner.y + inner.h - 14, 12, 12);
+    {
+        int p14 = ui_dp(14);
+        int r12 = ui_dp(12);
+        setlinecolor(RGB(44, 102, 72));
+        setlinestyle(PS_SOLID, ui_dp_min1(2));
+        roundrect(inner.x + p14, inner.y + p14,
+                  inner.x + inner.w - p14, inner.y + inner.h - p14, r12, r12);
+    }
 
     /* Gold crown emblem */
     {
         POINT crown[7];
         int ex = cx;
-        int ey = inner.y + 82;
-        crown[0].x = ex - 38; crown[0].y = ey + 24;
-        crown[1].x = ex - 44; crown[1].y = ey - 10;
-        crown[2].x = ex - 20; crown[2].y = ey + 8;
-        crown[3].x = ex;      crown[3].y = ey - 22;
-        crown[4].x = ex + 20; crown[4].y = ey + 8;
-        crown[5].x = ex + 44; crown[5].y = ey - 10;
-        crown[6].x = ex + 38; crown[6].y = ey + 24;
+        int ey = inner.y + ui_dp(compact ? 56 : 82);
+        crown[0].x = ex - ui_dp(38); crown[0].y = ey + ui_dp(24);
+        crown[1].x = ex - ui_dp(44); crown[1].y = ey - ui_dp(10);
+        crown[2].x = ex - ui_dp(20); crown[2].y = ey + ui_dp(8);
+        crown[3].x = ex;             crown[3].y = ey - ui_dp(22);
+        crown[4].x = ex + ui_dp(20); crown[4].y = ey + ui_dp(8);
+        crown[5].x = ex + ui_dp(44); crown[5].y = ey - ui_dp(10);
+        crown[6].x = ex + ui_dp(38); crown[6].y = ey + ui_dp(24);
         setfillcolor(UI_COL_ACCENT);
         setlinecolor(RGB(255, 232, 150));
-        setlinestyle(PS_SOLID, 2);
+        setlinestyle(PS_SOLID, ui_dp_min1(2));
         fillpolygon(crown, 7);
     }
 
-    title_r = ui_rect_make(inner.x + 20, inner.y + 122, inner.w - 40, 56);
-    sub_r = ui_rect_make(inner.x + 20, inner.y + 180, inner.w - 40, 32);
-    ui_draw_text_rect(&title_r, L"欢乐三人斗地主", UI_COL_ACCENT_HOVER, 46, 1,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    ui_draw_text_rect(&sub_r, L"本地双机器人对战 · 局域网联机（支持补位）",
-                      UI_COL_TEXT, 20, 0, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    {
+        int pad20 = ui_dp(20);
+        title_r = ui_rect_make(inner.x + pad20, inner.y + ui_dp(compact ? 92 : 122),
+                               inner.w - pad20 * 2, ui_dp(52));
+        sub_r = ui_rect_make(inner.x + pad20, inner.y + ui_dp(compact ? 146 : 180),
+                             inner.w - pad20 * 2, ui_dp(32));
+        ui_draw_text_rect(&title_r, L"欢乐三人斗地主", UI_COL_ACCENT_HOVER,
+                          compact ? 40 : 46, 1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&sub_r, L"本地双机器人对战 · 局域网联机（支持补位）",
+                          UI_COL_TEXT, compact ? 18 : 20, 0,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 
     /* Fanned showcase cards (using widget_card_draw) */
     {
         int showcase[5] = { 10, 24, 51, 52, 53 }; /* K♣, A♦, 2♠, 小王, 大王 */
-        int cw = 86;
-        int ch = 122;
-        int gap = 58;
+        int cw = ui_dp(86);
+        int ch = ui_dp(122);
+        int gap = ui_dp(58);
         int sx = cx - (cw + gap * 4) / 2;
-        int sy = cy - 10;
+        int sy = cy - ui_dp(compact ? -14 : 10);
         int i;
+        if (sy + ch + ui_dp(24) > inner.y + inner.h) {
+            sy = inner.y + inner.h - ch - ui_dp(24);
+        }
         for (i = 0; i < 5; ++i) {
-            int offset_y = (i == 2) ? -14 : ((i == 1 || i == 3) ? -6 : 6);
+            int offset_y = (i == 2) ? -ui_dp(14) : ((i == 1 || i == 3) ? -ui_dp(6) : ui_dp(6));
             int vis = (i >= 3) ? CARD_VIS_BOMB_HIGHLIGHT : CARD_VIS_NORMAL;
             widget_card_draw(showcase[i], sx + i * gap, sy + offset_y, cw, ch, vis);
         }
@@ -202,21 +247,24 @@ static void draw_hero_artwork(const UiRect* r, const PageMenu* pm)
 
 static int scan_visible_rows(const UiRect* list_r)
 {
-    int avail = list_r->h - 32;
-    int vis = (avail > 0) ? (avail / 44) : 1;
+    int avail = list_r->h - ui_dp(32);
+    int step = ui_dp_min1(44);
+    int vis = (avail > 0) ? (avail / step) : 1;
     return (vis >= 1) ? vis : 1;
 }
 
 static int scan_row_at(const PageMenu* pm, int px, int py)
 {
-    int row_y = pm->scan_list_rect.y + 30;
-    int row_h = 40;
-    int step = 44;
+    int row_y = pm->scan_list_rect.y + ui_dp(30);
+    int row_h = ui_dp(40);
+    int step = ui_dp(44);
+    int pad8 = ui_dp(8);
+    int pad4 = ui_dp(4);
     int vis = scan_visible_rows(&pm->scan_list_rect);
     int i;
 
     if (!ui_rect_contains(&pm->scan_list_rect, px, py)) return -1;
-    if (px < pm->scan_list_rect.x + 8 || px > pm->scan_list_rect.x + pm->scan_list_rect.w - 8) {
+    if (px < pm->scan_list_rect.x + pad8 || px > pm->scan_list_rect.x + pm->scan_list_rect.w - pad8) {
         return -1;
     }
 
@@ -224,7 +272,7 @@ static int scan_row_at(const PageMenu* pm, int px, int py)
         int idx = pm->scan_scroll + i;
         int y = row_y + i * step;
         if (idx >= pm->scan_room_count) break;
-        if (y + row_h > pm->scan_list_rect.y + pm->scan_list_rect.h - 4) break;
+        if (y + row_h > pm->scan_list_rect.y + pm->scan_list_rect.h - pad4) break;
         if (py >= y && py < y + row_h) return idx;
     }
     return -1;
@@ -233,7 +281,12 @@ static int scan_row_at(const PageMenu* pm, int px, int py)
 static void draw_scan_list(const PageMenu* pm)
 {
     const UiRect* lr = &pm->scan_list_rect;
-    UiRect hdr_r = ui_rect_make(lr->x + 10, lr->y + 4, lr->w - 20, 22);
+    int pad10 = ui_dp(10);
+    int pad8 = ui_dp(8);
+    int pad4 = ui_dp(4);
+    int row_h = ui_dp(40);
+    int step = ui_dp(44);
+    UiRect hdr_r = ui_rect_make(lr->x + pad10, lr->y + pad4, lr->w - pad10 * 2, ui_dp(22));
     wchar_t hdr_buf[96];
     COLORREF hdr_col = UI_COL_TEXT_MUTED;
     int vis = scan_visible_rows(lr);
@@ -270,7 +323,7 @@ static void draw_scan_list(const PageMenu* pm)
 
     for (i = 0; i < vis; ++i) {
         int idx = pm->scan_scroll + i;
-        int y = lr->y + 30 + i * 44;
+        int y = lr->y + ui_dp(30) + i * step;
         UiRect row_r, name_r, ip_r, badge_r;
         const DdzLanRoom* rm;
         COLORREF fill, border, badge_col;
@@ -281,10 +334,10 @@ static void draw_scan_list(const PageMenu* pm)
         wchar_t badge[48];
 
         if (idx >= pm->scan_room_count) break;
-        if (y + 40 > lr->y + lr->h - 4) break;
+        if (y + row_h > lr->y + lr->h - pad4) break;
 
         rm = &pm->scan_rooms[idx];
-        row_r = ui_rect_make(lr->x + 8, y, lr->w - 16, 40);
+        row_r = ui_rect_make(lr->x + pad8, y, lr->w - pad8 * 2, row_h);
 
         if (idx == pm->scan_selected) {
             fill = RGB(44, 72, 62);
@@ -320,9 +373,16 @@ static void draw_scan_list(const PageMenu* pm)
             badge_col = UI_COL_SUCCESS;
         }
 
-        name_r = ui_rect_make(row_r.x + 10, row_r.y + 3, row_r.w - 126, 18);
-        ip_r = ui_rect_make(row_r.x + 10, row_r.y + 21, row_r.w - 126, 16);
-        badge_r = ui_rect_make(row_r.x + row_r.w - 116, row_r.y + 4, 106, 32);
+        {
+            int badge_w = ui_dp(106);
+            int right_res = ui_dp(126);
+            name_r = ui_rect_make(row_r.x + pad10, row_r.y + ui_dp(3),
+                                  row_r.w - right_res, ui_dp(18));
+            ip_r = ui_rect_make(row_r.x + pad10, row_r.y + ui_dp(21),
+                                row_r.w - right_res, ui_dp(16));
+            badge_r = ui_rect_make(row_r.x + row_r.w - badge_w - pad10, row_r.y + pad4,
+                                   badge_w, row_h - pad4 * 2);
+        }
 
         ui_draw_text_rect(&name_r, line1, UI_COL_TEXT, 14, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -335,18 +395,23 @@ static void draw_scan_list(const PageMenu* pm)
 
 static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* app)
 {
-    int pad = 28;
+    int compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    int pad = ui_dp(28);
+    int pad18 = ui_dp(18);
     int col_w = (r->w - pad * 3) / 2;
-    int card_top = r->y + 132;
-    int card_h = r->h - 196;
-    UiRect hdr_r = ui_rect_make(r->x + pad, r->y + 20, r->w - 180, 38);
-    UiRect nick_r = ui_rect_make(r->x + pad + 166, r->y + 74, r->w - pad * 2 - 170, 36);
+    int card_top = r->y + ui_dp(compact ? 106 : 132);
+    int card_h = r->h - ui_dp(compact ? 156 : 196);
+    int min_ch = ui_dp(210);
+    UiRect hdr_r = ui_rect_make(r->x + pad, r->y + ui_dp(compact ? 14 : 20),
+                                r->w - ui_dp(180), ui_dp(38));
+    UiRect nick_r = ui_rect_make(r->x + pad + ui_dp(166), r->y + ui_dp(compact ? 60 : 74),
+                                 r->w - pad * 2 - ui_dp(170), ui_dp(36));
     UiRect host_card, join_card, err_r;
     wchar_t wbuf[128];
     wchar_t wip[64];
     wchar_t wnick[DDZ_NICK_LEN];
 
-    if (card_h < 220) card_h = 220;
+    if (card_h < min_ch) card_h = min_ch;
 
     ui_draw_text_rect(&hdr_r, L"局域网联机大厅", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -363,8 +428,10 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     /* Host Card text */
     {
-        UiRect ht = ui_rect_make(host_card.x + 18, host_card.y + 16, host_card.w - 36, 30);
-        UiRect hi = ui_rect_make(host_card.x + 18, host_card.y + 52, host_card.w - 36, 52);
+        UiRect ht = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 10 : 16),
+                                 host_card.w - pad18 * 2, ui_dp(30));
+        UiRect hi = ui_rect_make(host_card.x + pad18, host_card.y + ui_dp(compact ? 42 : 52),
+                                 host_card.w - pad18 * 2, ui_dp(52));
         ui_draw_text_rect(&ht, L"创建局域网房间 (本机开服)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(pm->local_ip, wip, 64);
@@ -375,8 +442,10 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     /* Join Card text */
     {
-        UiRect jt = ui_rect_make(join_card.x + 18, join_card.y + 14, join_card.w - 36, 28);
-        UiRect ji = ui_rect_make(join_card.x + 18, join_card.y + 46, join_card.w - 36, 44);
+        UiRect jt = ui_rect_make(join_card.x + pad18, join_card.y + ui_dp(compact ? 10 : 14),
+                                 join_card.w - pad18 * 2, ui_dp(28));
+        UiRect ji = ui_rect_make(join_card.x + pad18, join_card.y + ui_dp(compact ? 38 : 46),
+                                 join_card.w - pad18 * 2, ui_dp(44));
         ui_draw_text_rect(&jt, L"加入他人房间 (连接局域网)", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_utf8_to_wide(app->lan.host_ip, wip, 64);
@@ -397,7 +466,8 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     widget_button_draw(&pm->btn_lan_scan);
     widget_button_draw(&pm->btn_join_start);
 
-    err_r = ui_rect_make(r->x + pad, r->y + r->h - 46, r->w - pad * 2, 30);
+    err_r = ui_rect_make(r->x + pad, r->y + r->h - ui_dp(compact ? 42 : 46),
+                         r->w - pad * 2, ui_dp(30));
     if (pm->join_pending) {
         int elapsed = (int)(GetTickCount() - pm->join_start_tick);
         int rem_s = (pm->join_timeout_ms - elapsed + 999) / 1000;

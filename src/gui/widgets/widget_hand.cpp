@@ -13,18 +13,20 @@
 
 static int hand_lift_distance(int card_h)
 {
+    int min_d = ui_dp(8);
     int d = card_h / HAND_LIFT_RATIO;
-    if (d < 8) d = 8;
-    if (d > card_h - 8) d = card_h - 8;
+    if (d < min_d) d = min_d;
+    if (d > card_h - min_d) d = card_h - min_d;
     if (d < 0) d = 0;
     return d;
 }
 
 static int hand_hover_lift_distance(int card_h)
 {
+    int min_d = ui_dp(4);
     int d = (card_h + HAND_HOVER_LIFT_RATIO / 2) / HAND_HOVER_LIFT_RATIO;
     int max_d = hand_lift_distance(card_h);
-    if (d < 4) d = 4;
+    if (d < min_d) d = min_d;
     if (d > max_d) d = max_d;
     if (d < 0) d = 0;
     return d;
@@ -39,28 +41,35 @@ static int hand_card_lift(const WidgetHand* h, int idx)
 static void hand_compute_layout(const WidgetHand* h, int* out_x0, int* out_y,
                                 int* out_cw, int* out_ch, int* out_step)
 {
-    int cw = 78;
-    int ch = 112;
-    int step = 36;
+    int cw = ui_dp(78);
+    int ch = ui_dp(112);
+    int step = ui_dp(36);
+    int min_h_thresh = ui_dp(120);
+    int min_ch = ui_dp(74);
+    int max_step = ui_dp(38);
+    int min_step = ui_dp(18);
+    int pad10 = ui_dp(10);
+    int pad16 = ui_dp(16);
+    int pad4 = ui_dp(4);
     int total_w;
 
-    if (h->area.h < 120) {
-        ch = h->area.h - 10;
-        if (ch < 74) ch = 74;
+    if (h->area.h < min_h_thresh) {
+        ch = h->area.h - pad10;
+        if (ch < min_ch) ch = min_ch;
         cw = (ch * 70) / 100;
     }
 
     if (h->count > 1) {
-        int max_span = h->area.w - cw - 16;
+        int max_span = h->area.w - cw - pad16;
         if (max_span < h->count - 1) max_span = h->count - 1;
         step = max_span / (h->count - 1);
-        if (step > 38) step = 38;
-        if (step < 18) step = 18;
+        if (step > max_step) step = max_step;
+        if (step < min_step) step = min_step;
     }
 
     total_w = (h->count > 0) ? (cw + (h->count - 1) * step) : 0;
     *out_x0 = h->area.x + (h->area.w - total_w) / 2;
-    *out_y  = h->area.y + h->area.h - ch - 4;
+    *out_y  = h->area.y + h->area.h - ch - pad4;
     *out_cw = cw;
     *out_ch = ch;
     *out_step = step;
@@ -231,9 +240,8 @@ void widget_hand_set_area(WidgetHand* h, UiRect area)
 {
     if (!h) return;
     h->area = area;
-    if (!h->anim_enabled) {
-        hand_snap_lifts(h);
-    } else if (h->has_mouse_pos) {
+    hand_snap_lifts(h);
+    if (h->anim_enabled && h->has_mouse_pos) {
         hand_update_hover(h, h->last_mouse_x, h->last_mouse_y);
     }
 }
@@ -408,7 +416,8 @@ int widget_hand_handle(WidgetHand* h, const ExMessage* msg)
             int adx = (dx >= 0) ? dx : -dx;
             int ady = (dy >= 0) ? dy : -dy;
             int dist = (adx > ady) ? adx : ady;
-            int steps = (dist / 8) + 1;
+            int step_px = ui_dp_min1(8);
+            int steps = (dist / step_px) + 1;
             int s;
             int changed = 0;
 
@@ -545,13 +554,14 @@ void widget_hand_draw_prefix(const WidgetHand* h, int visible_count)
     hand_compute_layout(h, &x0, &cy, &cw, &ch, &step);
 
     if (visible_count == h->count && (h->is_bomb_selected || h->is_rocket_selected)) {
-        int badge_h = 24;
-        int badge_y = cy - hand_lift_distance(ch) - badge_h - 4;
+        int badge_w = ui_dp(180);
+        int badge_h = ui_dp(24);
+        int badge_y = cy - hand_lift_distance(ch) - badge_h - ui_dp(4);
         UiRect badge;
         const wchar_t* txt = h->is_rocket_selected ? L"★ 王炸牌型 ★" : L"★ 炸弹牌型 ★";
 
         if (badge_y < 0) badge_y = 0;
-        badge = ui_rect_make(h->area.x + h->area.w / 2 - 90, badge_y, 180, badge_h);
+        badge = ui_rect_make(h->area.x + (h->area.w - badge_w) / 2, badge_y, badge_w, badge_h);
         ui_draw_panel_box(&badge, RGB(156, 26, 54), RGB(255, 212, 0), 12);
         ui_draw_text_rect(&badge, txt, RGB(255, 245, 195), 15, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);

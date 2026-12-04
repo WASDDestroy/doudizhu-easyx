@@ -45,5 +45,7 @@ void     widget_glow_fill_rect(const UiRect* r, COLORREF base_col,
                                int glow_x, int glow_y, float glow_alpha);
 void     widget_glow_apply_rect(const UiRect* r, int glow_x, int glow_y,
                                 const WidgetGlowParams* params);
+void     widget_glow_set_clip(const UiRect* clip);
+void     widget_glow_clear_clip(void);
 
 #endif /* DDZ_WIDGETS_GLOW_H */

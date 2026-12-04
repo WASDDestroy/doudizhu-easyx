@@ -81,9 +81,10 @@ void widget_button_draw(const WidgetButton* b)
     if (!b || !b->visible) return;
 
     if (!widget_anim_get_enabled()) {
+        int rect_h_dp = ui_px_to_dp(b->rect.h);
         draw_r = b->rect;
         glow_alpha = 0.0f;
-        font_h = (b->rect.h >= 44) ? 20 : 17;
+        font_h = (rect_h_dp >= 44) ? 20 : 17;
 
         if (!b->enabled) {
             fill = UI_COL_BTN_DISABLED;
@@ -117,16 +118,22 @@ void widget_button_draw(const WidgetButton* b)
         float max_gx, max_gy;
         int gx, gy;
 
+        float min_gx = ui_dp_f(3.0f);
+        float max_gx_cap = ui_dp_f(6.0f);
+        float min_gy = ui_dp_f(2.0f);
+        float max_gy_cap = ui_dp_f(3.0f);
+        int rect_h_dp = ui_px_to_dp(b->rect.h);
+
         hover_t = widget_hover_eval(&b->hover, b->enabled && b->visible, ui_time_now_ms());
         scale_t = (b->enabled && b->pressed) ? (hover_t * 0.35f) : hover_t;
 
         max_gx = (float)b->rect.w * 0.020f;
-        if (max_gx < 3.0f) max_gx = 3.0f;
-        if (max_gx > 6.0f) max_gx = 6.0f;
+        if (max_gx < min_gx) max_gx = min_gx;
+        if (max_gx > max_gx_cap) max_gx = max_gx_cap;
 
         max_gy = (float)b->rect.h * 0.060f;
-        if (max_gy < 2.0f) max_gy = 2.0f;
-        if (max_gy > 3.0f) max_gy = 3.0f;
+        if (max_gy < min_gy) max_gy = min_gy;
+        if (max_gy > max_gy_cap) max_gy = max_gy_cap;
 
         gx = (int)(max_gx * scale_t + 0.5f);
         gy = (int)(max_gy * scale_t + 0.5f);
@@ -162,7 +169,7 @@ void widget_button_draw(const WidgetButton* b)
 
         widget_glow_fill_rect(&draw_r, fill, b->hover.hover_x, b->hover.hover_y, glow_alpha);
 
-        font_h = ((b->rect.h >= 44) ? 20 : 17) + ((scale_t > 0.5f) ? 1 : 0);
+        font_h = ((rect_h_dp >= 44) ? 20 : 17) + ((scale_t > 0.5f) ? 1 : 0);
         ui_draw_text_rect(&draw_r, b->label, text_col, font_h, 1,
                           DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }

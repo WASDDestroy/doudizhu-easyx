@@ -665,7 +665,7 @@ try {
                 Name = "display_monitor"
                 Type = "exe"
                 Sources = @("tests\test_display_monitor.cpp", "src\gui\display_monitor.cpp", "src\gui\settings_store.cpp")
-                Libs = @("-luser32")
+                Libs = @("-luser32", "-lgdi32")
                 TestLang = "test_gui"
             }
         )

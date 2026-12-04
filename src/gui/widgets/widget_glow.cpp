@@ -3,6 +3,23 @@
 #include <string.h>
 
 static int g_widget_anim_enabled = 1;
+static int g_glow_clip_active = 0;
+static UiRect g_glow_clip_rect = { 0, 0, 0, 0 };
+
+void widget_glow_set_clip(const UiRect* clip)
+{
+    if (!clip || clip->w <= 0 || clip->h <= 0) {
+        g_glow_clip_active = 0;
+        return;
+    }
+    g_glow_clip_rect = *clip;
+    g_glow_clip_active = 1;
+}
+
+void widget_glow_clear_clip(void)
+{
+    g_glow_clip_active = 0;
+}
 
 void widget_anim_set_enabled(int enabled)
 {
@@ -109,9 +126,11 @@ float widget_glow_calc_radius(int w, int h)
     float rad_w = (float)w * WIDGET_GLOW_RAD_W_SCALE;
     float rad_h = (float)h * WIDGET_GLOW_RAD_H_SCALE;
     float radius = (rad_w > rad_h) ? rad_w : rad_h;
+    float min_r = ui_dp_f(WIDGET_GLOW_RAD_MIN);
+    float max_r = ui_dp_f(WIDGET_GLOW_RAD_MAX);
 
-    if (radius < WIDGET_GLOW_RAD_MIN) radius = WIDGET_GLOW_RAD_MIN;
-    if (radius > WIDGET_GLOW_RAD_MAX) radius = WIDGET_GLOW_RAD_MAX;
+    if (radius < min_r) radius = min_r;
+    if (radius > max_r) radius = max_r;
     return radius;
 }
 
@@ -156,6 +175,16 @@ void widget_glow_fill_rect(const UiRect* r, COLORREF base_col,
     if (y0 < 0) y0 = 0;
     if (x1 > buf_w) x1 = buf_w;
     if (y1 > buf_h) y1 = buf_h;
+    if (g_glow_clip_active) {
+        if (x0 < g_glow_clip_rect.x) x0 = g_glow_clip_rect.x;
+        if (y0 < g_glow_clip_rect.y) y0 = g_glow_clip_rect.y;
+        if (x1 > g_glow_clip_rect.x + g_glow_clip_rect.w) {
+            x1 = g_glow_clip_rect.x + g_glow_clip_rect.w;
+        }
+        if (y1 > g_glow_clip_rect.y + g_glow_clip_rect.h) {
+            y1 = g_glow_clip_rect.y + g_glow_clip_rect.h;
+        }
+    }
     if (x0 >= x1 || y0 >= y1) return;
 
     br = (int)GetRValue(base_col);
@@ -258,6 +287,16 @@ void widget_glow_apply_rect(const UiRect* r, int glow_x, int glow_y,
     if (iy0 < 0) iy0 = 0;
     if (ix1 > buf_w - 1) ix1 = buf_w - 1;
     if (iy1 > buf_h - 1) iy1 = buf_h - 1;
+    if (g_glow_clip_active) {
+        if (ix0 < g_glow_clip_rect.x) ix0 = g_glow_clip_rect.x;
+        if (iy0 < g_glow_clip_rect.y) iy0 = g_glow_clip_rect.y;
+        if (ix1 > g_glow_clip_rect.x + g_glow_clip_rect.w - 1) {
+            ix1 = g_glow_clip_rect.x + g_glow_clip_rect.w - 1;
+        }
+        if (iy1 > g_glow_clip_rect.y + g_glow_clip_rect.h - 1) {
+            iy1 = g_glow_clip_rect.y + g_glow_clip_rect.h - 1;
+        }
+    }
     if (ix0 > ix1 || iy0 > iy1) return;
 
     corner_r = params->corner_r;

@@ -8,8 +8,9 @@
 
 static void timer_circle_geom(const WidgetTimer* t, int* out_cx, int* out_cy, int* out_r)
 {
+    int min_r = ui_dp(16);
     int r = (t->rect.w < t->rect.h ? t->rect.w : t->rect.h) / 2;
-    if (r < 16) r = 16;
+    if (r < min_r) r = min_r;
     *out_cx = t->rect.x + t->rect.w / 2;
     *out_cy = t->rect.y + t->rect.h / 2;
     *out_r = r;
@@ -109,7 +110,7 @@ void widget_timer_draw(const WidgetTimer* t)
 
     setfillcolor(fill_col);
     setlinecolor(bdr_col);
-    setlinestyle(PS_SOLID, 2);
+    setlinestyle(PS_SOLID, ui_dp_min1(2));
     fillcircle(cx, cy, r);
 
     glow_t = widget_hover_eval(&t->hover, t->active, ui_time_now_ms());
@@ -117,8 +118,10 @@ void widget_timer_draw(const WidgetTimer* t)
         UiRect circ_r = ui_rect_make(cx - r, cy - r, r * 2, r * 2);
         WidgetGlowParams gp;
         float rad = (float)r * TIMER_GLOW_RAD_SCALE;
-        if (rad < TIMER_GLOW_RAD_MIN) rad = TIMER_GLOW_RAD_MIN;
-        if (rad > WIDGET_GLOW_RAD_MAX) rad = WIDGET_GLOW_RAD_MAX;
+        float min_rad = ui_dp_f(TIMER_GLOW_RAD_MIN);
+        float max_rad = ui_dp_f(WIDGET_GLOW_RAD_MAX);
+        if (rad < min_rad) rad = min_rad;
+        if (rad > max_rad) rad = max_rad;
 
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
         gp.corner_r = r;
@@ -130,6 +133,7 @@ void widget_timer_draw(const WidgetTimer* t)
     }
 
     swprintf(buf, 16, L"%d", t->seconds_left);
-    ui_draw_text_rect(&t->rect, buf, txt_col, 20, 1,
+    ui_draw_text_rect(&t->rect, buf, txt_col,
+                      (ui_px_to_dp(r * 2) >= 44) ? 20 : 17, 1,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }

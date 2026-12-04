@@ -77,8 +77,10 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
     case PAGE_SETTINGS: {
         SettingsAction act = page_settings_handle(&ctx->settings, &ctx->app, msg);
         if (act == SETTINGS_ACT_BACK) {
+            relayout_all_pages(ctx);
             ctx->app.current_page = PAGE_MENU;
         } else if (act == SETTINGS_ACT_BACK_GAME) {
+            relayout_all_pages(ctx);
             page_game_on_return_from_settings(&ctx->game);
             ctx->app.current_page = PAGE_GAME;
         } else if (act == SETTINGS_ACT_RESIZED) {
@@ -115,10 +117,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     ExMessage msg;
     int res_w = 1280;
     int res_h = 720;
+    double last_dpi_check_ms = 0.0;
     (void)hInstance;
     (void)hPrevInstance;
     (void)lpCmdLine;
     (void)nCmdShow;
+
+    display_enable_dpi_awareness();
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.app.current_page = PAGE_MENU;
@@ -138,6 +143,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     SetWindowTextW(GetHWnd(), L"斗地主 EasyX 客户端 (dev-backup)");
     BeginBatchDraw();
 
+    ui_apply_ui_scale(ctx.app.settings.ui_scale_pct);
     ui_apply_screen_mode(ctx.app.settings.screen_mode, res_w, res_h,
                          ctx.app.settings.monitor_idx,
                          ctx.app.settings.monitor_device,
@@ -168,6 +174,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         }
 
         if (!ctx.app.running) break;
+
+        {
+            double now_ms = ui_time_now_ms();
+            if (last_dpi_check_ms <= 0.0 || (now_ms - last_dpi_check_ms) >= 250.0) {
+                last_dpi_check_ms = now_ms;
+                if (ui_refresh_monitor_dpi(ctx.app.settings.ui_scale_pct)) {
+                    relayout_all_pages(&ctx);
+                }
+            }
+        }
 
         if (ctx.app.current_page == PAGE_MENU) {
             page_menu_update(&ctx.menu, &ctx.app);

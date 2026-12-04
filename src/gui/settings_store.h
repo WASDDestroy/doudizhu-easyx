@@ -12,6 +12,7 @@ typedef struct {
     int  screen_mode;     /* UiScreenMode: 0..2 */
     int  resolution_idx;  /* 0..(DISPLAY_RESOLUTION_COUNT-1) (DisplayResolutionPreset index) */
     int  monitor_idx;     /* -1 = auto (follow current window), 0..7 = explicit monitor */
+    int  ui_scale_pct;    /* 75..150, step 5 (default 100) */
     char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
 } AppSettings;
 

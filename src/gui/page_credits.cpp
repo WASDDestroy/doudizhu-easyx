@@ -10,21 +10,44 @@ enum
 
 static void credits_right_draw(const UiRect *r, void *user)
 {
-    UiRect hdr_r = ui_rect_make(r->x + 28, r->y + 22, r->w - 56, 38);
-    UiRect card1 = ui_rect_make(r->x + 28, r->y + 78, r->w - 56, 165);
-    UiRect card2 = ui_rect_make(r->x + 28, r->y + 260, r->w - 56, r->h - 290);
+    int pad28 = ui_dp(28);
+    int pad20 = ui_dp(20);
+    int compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    UiRect hdr_r = ui_rect_make(r->x + pad28, r->y + ui_dp(compact ? 14 : 22),
+                                r->w - pad28 * 2, ui_dp(38));
+    int c1_y = r->y + ui_dp(compact ? 58 : 78);
+    int c1_h = ui_dp(compact ? 118 : 148);
+    int c2_y = c1_y + c1_h + ui_dp(14);
+    int c2_h = (r->y + r->h - ui_dp(compact ? 18 : 28)) - c2_y;
+    UiRect card1 = ui_rect_make(r->x + pad28, c1_y, r->w - pad28 * 2, c1_h);
+    UiRect card2 = ui_rect_make(r->x + pad28, c2_y, r->w - pad28 * 2,
+                                (c2_h > ui_dp(140)) ? c2_h : ui_dp(140));
     (void)user;
-
-    if (card2.h < 180)
-        card2.h = 180;
 
     ui_draw_text_rect(&hdr_r, L"迭代历史与架构说明", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
+    ui_draw_panel_box(&card1, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
+    {
+        UiRect t1 = ui_rect_make(card1.x + pad20, card1.y + ui_dp(12),
+                                 card1.w - pad20 * 2, ui_dp(26));
+        UiRect b1 = ui_rect_make(card1.x + pad20, card1.y + ui_dp(42),
+                                 card1.w - pad20 * 2, card1.h - ui_dp(50));
+        ui_draw_text_rect(&t1, L"斗地主 EasyX 客户端",
+                          UI_COL_ACCENT, 20, 1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        ui_draw_text_rect(&b1,
+                          L"• 客户端前端: 基于 EasyX 26.10.25，采用纯面向过程 C 风格结构与自由函数\n"
+                          L"• 后端通信与规则: 复用项目既有 ddz_server / ddz_client / ddz_rules\n"
+                          L"• 对战模式: 本地双机器人单人模式 & 局域网联机 (支持空位机器人补位)",
+                          UI_COL_TEXT, 16, 0, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+
     ui_draw_panel_box(&card2, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     {
-        UiRect t2 = ui_rect_make(card2.x + 20, card2.y + 14, card2.w - 40, 28);
-        UiRect b2 = ui_rect_make(card2.x + 20, card2.y + 48, card2.w - 40, card2.h - 62);
+        UiRect t2 = ui_rect_make(card2.x + pad20, card2.y + ui_dp(12),
+                                 card2.w - pad20 * 2, ui_dp(26));
+        UiRect b2 = ui_rect_make(card2.x + pad20, card2.y + ui_dp(42),
+                                 card2.w - pad20 * 2, card2.h - ui_dp(50));
         ui_draw_text_rect(&t2, L"更新日志", UI_COL_ACCENT, 20, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         ui_draw_text_rect(&b2,
@@ -34,7 +57,7 @@ static void credits_right_draw(const UiRect *r, void *user)
                           L"2026.11.14 Bot 逻辑实现，只负责压牌，不记牌不打配合不凑大牌\n"
                           L"2026.11.16 UI 脚手架和示例小组件\n"
                           L"2026.11.18 游戏本体，没有动画和音乐，真人出牌后 Bot 秒跟\n"
-                          L"2026.11.19 初步可用的游戏主页面，支持开始游戏和导航到空致谢页、\n设置页，或者退出游戏\n"
+                          L"2026.11.19 初步可用的游戏主页面，支持开始游戏和导航到致谢页、设置页\n"
                           L"2026.11.20 示例设置页面，展示 Slider 和 Dropdown 组件\n"
                           L"2026.11.21 主视觉图、牌面牌背图片、多人游戏查找/创建房间界面\n"
                           L"2026.11.23 正式启用版本控制，优化构建脚本 GCC 解析\n"
@@ -42,22 +65,10 @@ static void credits_right_draw(const UiRect *r, void *user)
                           L"2026.11.26 添加牌堆选中动画，继续修复构建脚本，飞机牌型\n"
                           L"2026.11.27 四带二牌型\n"
                           L"2026.11.28 出牌动画，Lint 规则\n"
-                          L"2026.12.03 为音乐音效、视频设置接线，v2 按钮组件，修复中文显示、\nUI 阻塞 Bug，新增房间扫描，黑箱测试，首个发布候选版本\n"
-                          L"2026.12.04 高光算法公共化、全组件共享高光质感、暂停菜单、高帧率模式、更多屏幕尺寸适配、构建加速，发布候选 2\n",
-                          UI_COL_TEXT, 32, 0, DT_LEFT | DT_TOP);
-    }
-
-    ui_draw_panel_box(&card1, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
-    {
-        UiRect t1 = ui_rect_make(card1.x + 20, card1.y + 14, card1.w - 40, 28);
-        UiRect b1 = ui_rect_make(card1.x + 20, card1.y + 48, card1.w - 40, 108);
-        ui_draw_text_rect(&t1, L"斗地主 EasyX 客户端",
-                          UI_COL_ACCENT, 20, 1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        ui_draw_text_rect(&b1,
-                          L"• 客户端前端: 基于 EasyX 26.10.25，采用纯面向过程 C 风格结构与自由函数\n"
-                          L"• 后端通信与规则: 复用项目既有 ddz_server / ddz_client / ddz_rules\n"
-                          L"• 对战模式: 本地双机器人单人模式 & 局域网联机 (支持空位机器人补位)",
-                          UI_COL_TEXT, 32, 0, DT_LEFT | DT_TOP);
+                          L"2026.12.03 为音乐音效、视频设置接线，v2 按钮组件，房间扫描，RC1\n"
+                          L"2026.12.04 高光算法公共化、暂停菜单、高帧率模式、多分辨率适配，RC2\n"
+                          L"2026.12.04 统一 DP 度量重构、Windows DPI 感知与 UI 放大比例支持",
+                          UI_COL_TEXT, 14, 0, DT_LEFT | DT_TOP | DT_WORDBREAK);
     }
 }
 
@@ -74,10 +85,10 @@ void page_credits_init(PageCredits *pc, int win_w, int win_h)
                          L"刘恺丰 - 音乐音效、飞机连对钢板等扩展牌型\n\n"
                          L"陆灿 - 游戏主界面、牌堆动画、自动理牌\n\n"
                          L"程果 - v1 服务端和网络协议、v2 按钮小组件、架构\n\n",
-                         32, 0, UI_COL_TEXT, DT_LEFT | DT_TOP | DT_WORDBREAK);
+                         17, 0, UI_COL_TEXT, DT_LEFT | DT_TOP | DT_WORDBREAK);
     widget_button_init(&pc->btn_back, zero, L"返回主菜单", 0);
 
-    menu_scaffold_add_textview(&pc->sc, ID_CRED_SUMMARY, &pc->tv_summary, 384, 24);
+    menu_scaffold_add_textview(&pc->sc, ID_CRED_SUMMARY, &pc->tv_summary, 300, 20);
     menu_scaffold_add_button(&pc->sc, ID_CRED_BACK, &pc->btn_back, 46, 0);
     menu_scaffold_set_right(&pc->sc, credits_right_draw, NULL, NULL);
 

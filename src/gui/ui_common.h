@@ -51,9 +51,15 @@ typedef struct {
     int monitor_count;
     int monitor_x;
     int monitor_y;
-    int monitor_w;
-    int monitor_h;
-    int monitor_refresh_hz;
+    int   monitor_w;
+    int   monitor_h;
+    int   monitor_refresh_hz;
+    int   monitor_dpi;
+    int   ui_scale_user_pct;
+    float ui_scale;
+    int   ui_scale_clamped;
+    int   logical_w;
+    int   logical_h;
 } UiRenderState;
 
 /* Menu / Settings / Credits palette */
@@ -103,11 +109,23 @@ int    ui_rect_contains(const UiRect* r, int px, int py);
 void   ui_utf8_to_wide(const char* src, wchar_t* dst, int cap);
 void   ui_wide_to_utf8(const wchar_t* src, char* dst, int cap);
 
-void   ui_set_font(int height, int bold);
-void   ui_draw_text_rect(const UiRect* r, const wchar_t* text,
-                         COLORREF color, int font_h, int bold, UINT align);
+/* Global DP -> PX scaling helpers */
+void   ui_dp_set_scale(float scale);
+float  ui_dp_get_scale(void);
+int    ui_dp(int dp);
+int    ui_dp_min1(int dp);
+float  ui_dp_f(float dp);
+int    ui_px_to_dp(int px);
 
-void   ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius);
+void   ui_apply_ui_scale(int user_scale_pct);
+int    ui_refresh_monitor_dpi(int user_scale_pct);
+
+/* height / font_h / radius are in DP; UiRect r is in render PX */
+void   ui_set_font(int height_dp, int bold);
+void   ui_draw_text_rect(const UiRect* r, const wchar_t* text,
+                         COLORREF color, int font_h_dp, int bold, UINT align);
+
+void   ui_draw_panel_box(const UiRect* r, COLORREF fill, COLORREF border, int radius_dp);
 void   ui_draw_dim_overlay(int alpha);
 
 int            ui_resolution_count(void);

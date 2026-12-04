@@ -61,6 +61,9 @@ void widget_avatar_draw(const WidgetAvatar* a)
     float glow_alpha;
     float glow_rad;
 
+    int box_r = ui_dp(10);
+    int sz;
+
     if (!a) return;
 
     box = a->rect;
@@ -69,8 +72,8 @@ void widget_avatar_draw(const WidgetAvatar* a)
 
     setfillcolor(fill_col);
     setlinecolor(border_col);
-    setlinestyle(PS_SOLID, a->is_turn ? 2 : 1);
-    fillroundrect(box.x, box.y, box.x + box.w, box.y + box.h, 10, 10);
+    setlinestyle(PS_SOLID, a->is_turn ? ui_dp_min1(2) : ui_dp_min1(1));
+    fillroundrect(box.x, box.y, box.x + box.w, box.y + box.h, box_r, box_r);
 
     glow_t = widget_hover_eval(&a->hover, 1, ui_time_now_ms());
     glow_alpha = (a->hover.has_hover_pos && glow_t > 0.001f)
@@ -80,7 +83,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
     if (glow_alpha > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_alpha);
-        gp.corner_r = 5;
+        gp.corner_r = ui_dp(5);
         gp.inclusive_end = 1;
         gp.radius = glow_rad;
         gp.match_count = a->is_turn ? 1 : 2;
@@ -91,13 +94,18 @@ void widget_avatar_draw(const WidgetAvatar* a)
 
     /* Placeholder avatar square */
     {
-        int sz = (box.h >= 120) ? 54 : 46;
-        int px = box.x + (box.w - sz) / 2;
-        int py = box.y + 10;
+        int box_h_dp = ui_px_to_dp(box.h);
+        int px;
+        int py;
         COLORREF pic_fill = a->occupied ? avatar_palette(a->avatar_seed) : RGB(48, 56, 64);
         COLORREF pic_bdr = a->is_landlord ? UI_COL_ACCENT : RGB(180, 200, 190);
+        sz = (box_h_dp >= 120) ? ui_dp(54) : ui_dp(46);
+        if (sz > box.h - ui_dp(16)) sz = box.h - ui_dp(16);
+        if (sz < ui_dp(28)) sz = ui_dp(28);
+        px = box.x + (box.w - sz) / 2;
+        py = box.y + ui_dp(10);
         if (a->is_self) {
-            px = box.x + 12;
+            px = box.x + ui_dp(12);
             py = box.y + (box.h - sz) / 2;
         }
         pic_r = ui_rect_make(px, py, sz, sz);
@@ -106,7 +114,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
         if (glow_alpha > 0.001f) {
             WidgetGlowParams gp;
             widget_glow_params_init(&gp, glow_alpha);
-            gp.corner_r = 6;
+            gp.corner_r = ui_dp(6);
             gp.inclusive_end = 1;
             gp.radius = glow_rad;
             gp.match_count = a->is_landlord ? 1 : 2;
@@ -128,13 +136,17 @@ void widget_avatar_draw(const WidgetAvatar* a)
     }
 
     if (a->is_self) {
-        name_r = ui_rect_make(pic_r.x + pic_r.w + 10, box.y + 12,
-                              box.w - pic_r.w - 30, 24);
-        role_r = ui_rect_make(pic_r.x + pic_r.w + 10, box.y + 40,
-                              box.w - pic_r.w - 30, 22);
+        int pad10 = ui_dp(10);
+        name_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(12),
+                              box.w - pic_r.w - ui_dp(30), ui_dp(24));
+        role_r = ui_rect_make(pic_r.x + pic_r.w + pad10, box.y + ui_dp(40),
+                              box.w - pic_r.w - ui_dp(30), ui_dp(22));
     } else {
-        name_r = ui_rect_make(box.x + 6, pic_r.y + pic_r.h + 6, box.w - 12, 22);
-        role_r = ui_rect_make(box.x + 6, pic_r.y + pic_r.h + 30, box.w - 12, 22);
+        int pad6 = ui_dp(6);
+        name_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + pad6,
+                              box.w - pad6 * 2, ui_dp(22));
+        role_r = ui_rect_make(box.x + pad6, pic_r.y + pic_r.h + ui_dp(30),
+                              box.w - pad6 * 2, ui_dp(22));
     }
 
     ui_draw_text_rect(&name_r,
@@ -157,7 +169,10 @@ void widget_avatar_draw(const WidgetAvatar* a)
     /* Card count and <= 5 warning badge for opponents */
     if (!a->is_self && a->occupied && a->show_count && a->card_count > 0) {
         wchar_t cnt_buf[32];
-        UiRect cnt_r = ui_rect_make(box.x + 8, box.y + box.h - 30, box.w - 16, 22);
+        int badge_h = ui_dp(22);
+        int pad8 = ui_dp(8);
+        UiRect cnt_r = ui_rect_make(box.x + pad8, box.y + box.h - ui_dp(30),
+                                    box.w - pad8 * 2, badge_h);
         int low_warn = (!a->no_low_warn && a->card_count <= 5) ? 1 : 0;
         COLORREF cnt_fill = low_warn ? UI_COL_DANGER : RGB(30, 56, 44);
         COLORREF cnt_bdr = low_warn ? UI_COL_ACCENT : RGB(68, 112, 88);
@@ -166,7 +181,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
         if (glow_alpha > 0.001f) {
             WidgetGlowParams gp;
             widget_glow_params_init(&gp, glow_alpha);
-            gp.corner_r = 4;
+            gp.corner_r = ui_dp(4);
             gp.inclusive_end = 1;
             gp.radius = glow_rad;
             gp.match_count = low_warn ? 1 : 2;

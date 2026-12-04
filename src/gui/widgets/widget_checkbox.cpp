@@ -46,7 +46,9 @@ int widget_checkbox_handle(WidgetCheckbox* c, const ExMessage* msg)
 
 void widget_checkbox_draw(const WidgetCheckbox* c)
 {
-    int box_sz = 22;
+    int box_sz = ui_dp(22);
+    int left_pad = ui_dp(4);
+    int text_gap = ui_dp(12);
     int bx, by;
     UiRect box_r, text_r;
     COLORREF fill, border;
@@ -54,7 +56,8 @@ void widget_checkbox_draw(const WidgetCheckbox* c)
 
     if (!c) return;
 
-    bx = c->rect.x + 4;
+    if (box_sz < 12) box_sz = 12;
+    bx = c->rect.x + left_pad;
     by = c->rect.y + (c->rect.h - box_sz) / 2;
     box_r = ui_rect_make(bx, by, box_sz, box_sz);
 
@@ -71,7 +74,7 @@ void widget_checkbox_draw(const WidgetCheckbox* c)
     if (c->hover.has_hover_pos && glow_t > 0.001f) {
         WidgetGlowParams gp;
         widget_glow_params_init(&gp, glow_t * WIDGET_GLOW_ALPHA_DEFAULT);
-        gp.corner_r = 6;
+        gp.corner_r = ui_dp(6);
         gp.inclusive_end = 0;
         gp.match_count = 0;
         widget_glow_apply_rect(&c->rect, c->hover.hover_x, c->hover.hover_y, &gp);
@@ -79,13 +82,13 @@ void widget_checkbox_draw(const WidgetCheckbox* c)
 
     if (c->checked) {
         setlinecolor(UI_COL_TEXT);
-        setlinestyle(PS_SOLID, 3);
-        line(bx + 5, by + 11, bx + 9, by + 16);
-        line(bx + 9, by + 16, bx + 17, by + 6);
+        setlinestyle(PS_SOLID, ui_dp_min1(3));
+        line(bx + ui_dp(5), by + ui_dp(11), bx + ui_dp(9), by + ui_dp(16));
+        line(bx + ui_dp(9), by + ui_dp(16), bx + ui_dp(17), by + ui_dp(6));
     }
 
-    text_r = ui_rect_make(bx + box_sz + 12, c->rect.y,
-                          c->rect.w - (box_sz + 16), c->rect.h);
+    text_r = ui_rect_make(bx + box_sz + text_gap, c->rect.y,
+                          c->rect.w - (left_pad + box_sz + text_gap), c->rect.h);
     ui_draw_text_rect(&text_r, c->label,
                       c->enabled ? UI_COL_TEXT : UI_COL_TEXT_MUTED,
                       18, 0, DT_LEFT | DT_VCENTER | DT_SINGLELINE);

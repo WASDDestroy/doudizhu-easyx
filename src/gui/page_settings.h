@@ -25,6 +25,7 @@ typedef struct {
     WidgetDropdown     dd_screen_mode;
     WidgetDropdown     dd_monitor;
     WidgetDropdown     dd_resolution;
+    WidgetSlider       sld_ui_scale;
     WidgetButton       btn_back_menu;
     WidgetButton       btn_back_game;
     PageId             return_page;
@@ -32,6 +33,7 @@ typedef struct {
     DWORD              last_sfx_preview_ms;
     int                sfx_preview_dirty;
     int                settings_dirty;
+    int                ui_scale_pending_apply;
 } PageSettings;
 
 void           page_settings_init(PageSettings* ps, AppState* app);
