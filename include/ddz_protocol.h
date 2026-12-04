@@ -22,6 +22,15 @@
 #define DDZ_BID_TIMEOUT_SEC    20      /* 叫分倒计时默认秒数 */
 #define DDZ_PLAY_TIMEOUT_SEC   30      /* 出牌倒计时默认秒数 */
 
+/* ------------------------------------------------------------- 头像 */
+#define DDZ_AVATAR_SIZE           256
+#define DDZ_AVATAR_BMP_BYTES      196662  /* 54 + 256 * 256 * 3 */
+#define DDZ_AVATAR_MAX_RAW_BYTES  262208  /* covers 24/32-bit 256x256 BMP */
+#define DDZ_AVATAR_MAX_B64_LEN    349616  /* ceil(DDZ_AVATAR_MAX_RAW_BYTES / 3) * 4 */
+#define DDZ_AVATAR_CHUNK_B64_LEN  440     /* keeps every AVATAR_DATA line <= DDZ_LINE_MAX */
+#define DDZ_AVATAR_NONE_MAGIC     "DDZ_DEFAULT_AVATAR"
+#define DDZ_AVATAR_NONE_MAGIC_LEN 18
+
 /* ---------------------------------------------------------------- 牌 */
 #define DDZ_NUM_CARDS          54
 #define DDZ_CARD_JOKER_SMALL   52

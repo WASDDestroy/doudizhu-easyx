@@ -95,6 +95,9 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `PLAY` | `PLAY <id> [<id> ...]` | 出牌，1–20 张，顺序任意（服务端自行排序） |
 | `PASS` | `PASS` | 过牌 |
 | `SYNC` | `SYNC` | 请求全量状态（断线恢复/UI 重建用） |
+| `AVATAR_BEGIN` | `AVATAR_BEGIN <total_b64_len>` | 声明开始上传头像 BASE64 载荷（`1 <= total_b64_len <= 349616` 且为 4 的倍数） |
+| `AVATAR_DATA` | `AVATAR_DATA <b64_chunk>` | 上传头像 BASE64 分片（单片长度 `<= 440`，保证整行 `<= 512` 字节） |
+| `AVATAR_END` | `AVATAR_END` | 结束头像上传并提交校验，校验通过后服务端保存并向全体广播该座位头像 |
 | `PROBE` | `PROBE` | 局域网/房间状态探测（可在 `JOIN` 前通过 TCP 或向服务端端口发送 UDP 报文），不占用玩家席位，服务端回 `ROOM` |
 | `PING` | `PING` | 心跳，服务端立即回 `PONG` |
 | `QUIT` | `QUIT` | 主动退出，服务端关闭连接 |
@@ -120,6 +123,9 @@ rank:    0=3  1=4  2=5  3=6  4=7  5=8  6=9  7=10  8=J  9=Q  10=K  11=A  12=2
 | `MULT` | `MULT <value>` | 倍数变化（炸弹/王炸） | 全体 |
 | `OVER` | `OVER <side> <seat> <base> <mult> <s0> <s1> <s2>` | 一局结束 | 全体 |
 | `REMATCH_REQ` | `REMATCH_REQ <seat> <nick>` | 一局正常结束后某玩家首次发送 `READY` 发起再来一局申请 | 除发起者外的其他客户端 |
+| `AVATAR_BEGIN` | `AVATAR_BEGIN <seat> <total_b64_len>` | 新用户入座同步已有玩家头像 / 某座位更新或提交头像时 | 目标客户端 / 全体 |
+| `AVATAR_DATA` | `AVATAR_DATA <seat> <b64_chunk>` | 分片传输 `<seat>` 对应的头像 BASE64 数据 | 目标客户端 / 全体 |
+| `AVATAR_END` | `AVATAR_END <seat>` | `<seat>` 头像分片传输完成，接收方解码并更新头像 | 目标客户端 / 全体 |
 | `STATE` | `STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm> <ll>` | 回应 `SYNC` | 该客户端 |
 | `ERR` | `ERR <code> <TEXT>` | 请求被拒绝 | 该客户端 |
 | `PONG` | `PONG` | 回应 `PING` | 该客户端 |
@@ -190,6 +196,21 @@ STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm
 - `bots`：bot 席位数，范围 `0..3`
 - `host_nick`：最小号已入座人类玩家的 UTF-8 昵称（不含空白）；若暂无人类入座则为 `-`
 - **不占席位约束**：`PROBE` 不占用玩家席位，即使房间已满或正在对局中仍应正常回复 `ROOM`；未 `JOIN` 的探测连接断开时不会广播 `SEAT_LEAVE`，也不会中止对局。
+
+**`AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END`（玩家头像 BASE64 同步）**：
+- **载荷格式**：
+  - 自定义头像：24-bit（或 32-bit）无压缩 `256x256` Windows BMP 位图（24-bit 标准长度为 `54 + 256 * 256 * 3 = 196662` 字节；原始最大 `262208` 字节，BASE64 最大长度 `349616` 字节）。
+  - 无头像回落魔数：原始 ASCII 字节 `"DDZ_DEFAULT_AVATAR"`（18 字节）经 BASE64 编码后为 `"RERaX0RFRkFVTFRfQVZBVEFS"`（24 字符）。接收方解码 BASE64 后若等于该魔数，则回落到基于昵称生成的默认文本头像。
+- **C2S 校验（仅限已 `JOIN` 座位；未 `JOIN` 返回 `ERR 1003 NOT_JOINED`）**：
+  - `AVATAR_BEGIN <total_b64_len>`：要求 `1 <= total_b64_len <= 349616` 且为 4 的倍数。
+  - `AVATAR_DATA <b64_chunk>`：要求处于上传中状态、`b64_chunk` 为合法 BASE64 字符且累计长度不超过 `total_b64_len`；单片上限 440 字符以严格遵守 `DDZ_LINE_MAX = 512`。
+  - `AVATAR_END`：要求累计长度恰好等于 `total_b64_len`，且解码后要么等于 `"DDZ_DEFAULT_AVATAR"` 魔数，要么为合法的 256×256 无压缩 BMP。
+  - 任一步骤校验失败均返回 `ERR 1002 BAD_COMMAND` 并清理本次未提交缓冲，**不破坏该座位此前已提交的头像**。
+- **同步时序**：
+  - 玩家 `JOIN` 时服务端先将该座位的头像初始化为 BASE64(`DDZ_DEFAULT_AVATAR`)，回复 `HELLO` 后依次为已有座位 `k != seat` 发送 `SEAT <k> <nick>` 及 `AVATAR_BEGIN/DATA/END`（将老玩家头像同步给新加入客户端），再广播 `SEAT <seat> <nick>`。
+  - 客户端收到 `HELLO` 后立即上传本地头像（256×256 BMP 的 BASE64，或无头像时上传 BASE64(`DDZ_DEFAULT_AVATAR`)）；服务端收到合法 `AVATAR_END` 后保存并向全体已入座客户端广播 `AVATAR_BEGIN/DATA/END`（将新用户或更新后的头像广播给其他客户端）。
+  - 机器人座位（开房预设或 `ddz_server_fill_bots` 补位）同样初始化为 BASE64(`DDZ_DEFAULT_AVATAR`) 并广播对应的 `AVATAR_BEGIN/DATA/END`。
+  - 玩家断开触发 `SEAT_LEAVE <seat>` 时，服务端与客户端同步清理该座位缓存的头像。
 
 ### 4.4 bot 席位
 
@@ -407,3 +428,4 @@ S→landlord  ERR 2004 MUST_BEAT
 | v1.3 | 新增局域网房间探测指令 `PROBE` 与应答 `ROOM`（支持 TCP 未入座探测与同端口 UDP 广播发现） |
 | v1.4 | 新增服务端单回合超时自动推进：叫分默认 20s 自动不叫，出牌默认 30s 统一自动 `PASS`（首出超时广播 `PASSED` 并将首出权移交下一家，不自动出牌）；协议版本号仍为 `1` |
 | v1.5 | 新增再来一局申请广播 `REMATCH_REQ <seat> <nick>`：一局正常结束后收到玩家首次 `READY` 时，向除发起者外的其他客户端广播该消息；协议版本号仍为 `1` |
+| v1.6 | 新增分片头像同步指令 `AVATAR_BEGIN` / `AVATAR_DATA` / `AVATAR_END`：支持 256×256 无压缩 BMP 位图及无头像魔数 `DDZ_DEFAULT_AVATAR` 的 BASE64 传输与入座/更新广播；保持 `DDZ_LINE_MAX = 512` 与 `DDZ_PROTOCOL_VERSION = 1` |

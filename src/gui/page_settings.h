@@ -26,6 +26,8 @@ typedef struct {
     WidgetDropdown     dd_monitor;
     WidgetDropdown     dd_resolution;
     WidgetSlider       sld_ui_scale;
+    WidgetButton       btn_avatar_pick;
+    WidgetButton       btn_avatar_clear;
     WidgetButton       btn_back_menu;
     WidgetButton       btn_back_game;
     PageId             return_page;
@@ -34,6 +36,7 @@ typedef struct {
     int                sfx_preview_dirty;
     int                settings_dirty;
     int                ui_scale_pending_apply;
+    wchar_t            avatar_status[96];
 } PageSettings;
 
 void           page_settings_init(PageSettings* ps, AppState* app);

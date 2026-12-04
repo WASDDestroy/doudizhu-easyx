@@ -1,6 +1,7 @@
 #include "page_settings.h"
 #include "sound.h"
 #include "settings_store.h"
+#include "avatar_gui.h"
 #include "widget_glow.h"
 
 #include <stdio.h>
@@ -15,10 +16,12 @@ enum {
     ID_SET_FPS_LIMIT  = 205,
     ID_SET_SCREEN     = 206,
     ID_SET_MONITOR    = 207,
-    ID_SET_RESOLUTION = 208,
-    ID_SET_UI_SCALE   = 209,
-    ID_SET_BACK_MENU  = 210,
-    ID_SET_BACK_GAME  = 211
+    ID_SET_RESOLUTION  = 208,
+    ID_SET_UI_SCALE    = 209,
+    ID_SET_AVATAR_PICK = 210,
+    ID_SET_AVATAR_CLR  = 211,
+    ID_SET_BACK_MENU   = 212,
+    ID_SET_BACK_GAME   = 213
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -69,17 +72,22 @@ static void trigger_sfx_preview(PageSettings* ps, const AppState* app, int force
 
 static void draw_meter_bar(int x, int y, int w, int h, const wchar_t* label, int val, int muted)
 {
-    int lbl_w = ui_dp(110);
-    int bar_x = x + ui_dp(116);
-    int bar_w = w - ui_dp(180);
-    int val_w = ui_dp(54);
+    int lbl_w = ui_dp(90);
+    int bar_x = x + ui_dp(94);
+    int val_w = ui_dp(48);
+    int bar_w = w - ui_dp(148);
     int pad6 = ui_dp(6);
     int pad4 = ui_dp(4);
-    UiRect lbl_r = ui_rect_make(x, y, lbl_w, h);
-    UiRect bar_r = ui_rect_make(bar_x, y + pad6, bar_w, h - pad6 * 2);
-    UiRect val_r = ui_rect_make(x + w - ui_dp(58), y, val_w, h);
+    UiRect lbl_r;
+    UiRect bar_r;
+    UiRect val_r;
     wchar_t vbuf[32];
     int fill_w;
+
+    if (bar_w < ui_dp(40)) bar_w = ui_dp(40);
+    lbl_r = ui_rect_make(x, y, lbl_w, h);
+    bar_r = ui_rect_make(bar_x, y + pad6, bar_w, h - pad6 * 2);
+    val_r = ui_rect_make(x + w - val_w, y, val_w, h);
 
     ui_draw_text_rect(&lbl_r, label, UI_COL_TEXT, 16, 0,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -253,23 +261,64 @@ static void settings_right_draw(const UiRect* r, void* user)
     ui_draw_text_rect(&hdr_r, L"实时参数预览", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    /* Audio preview card */
+    /* Audio & avatar preview row */
     audio_y = r->y + ui_dp(compact ? 58 : 78);
     audio_h = ui_dp(compact ? 124 : 148);
-    audio_box = ui_rect_make(r->x + pad28, audio_y, r->w - pad28 * 2, audio_h);
-    ui_draw_panel_box(&audio_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
     {
-        int row_h = ui_dp(compact ? 26 : 30);
-        int row1_y = audio_box.y + ui_dp(compact ? 40 : 48);
-        int row2_y = audio_box.y + ui_dp(compact ? 74 : 88);
-        UiRect title_r = ui_rect_make(audio_box.x + pad18, audio_box.y + ui_dp(10),
-                                      audio_box.w - pad18 * 2, ui_dp(26));
-        ui_draw_text_rect(&title_r, L"音频通道状态", UI_COL_ACCENT, 18, 1,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        draw_meter_bar(audio_box.x + pad18, row1_y, audio_box.w - pad18 * 2, row_h,
-                       L"背景音乐:", app->settings.music_volume, app->settings.muted);
-        draw_meter_bar(audio_box.x + pad18, row2_y, audio_box.w - pad18 * 2, row_h,
-                       L"牌局音效:", app->settings.sfx_volume, app->settings.muted);
+        int full_w = r->w - pad28 * 2;
+        int gap14 = ui_dp(14);
+        int audio_w = (full_w - gap14) * 56 / 100;
+        int av_w = full_w - gap14 - audio_w;
+        UiRect av_box = ui_rect_make(r->x + pad28 + audio_w + gap14, audio_y, av_w, audio_h);
+        audio_box = ui_rect_make(r->x + pad28, audio_y, audio_w, audio_h);
+        ui_draw_panel_box(&audio_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
+        {
+            int row_h = ui_dp(compact ? 26 : 30);
+            int row1_y = audio_box.y + ui_dp(compact ? 40 : 48);
+            int row2_y = audio_box.y + ui_dp(compact ? 74 : 88);
+            UiRect title_r = ui_rect_make(audio_box.x + pad18, audio_box.y + ui_dp(10),
+                                          audio_box.w - pad18 * 2, ui_dp(26));
+            ui_draw_text_rect(&title_r, L"音频通道状态", UI_COL_ACCENT, 18, 1,
+                              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            draw_meter_bar(audio_box.x + pad18, row1_y, audio_box.w - pad18 * 2, row_h,
+                           L"背景音乐:", app->settings.music_volume, app->settings.muted);
+            draw_meter_bar(audio_box.x + pad18, row2_y, audio_box.w - pad18 * 2, row_h,
+                           L"牌局音效:", app->settings.sfx_volume, app->settings.muted);
+        }
+
+        ui_draw_panel_box(&av_box, UI_COL_PANEL_ALT, UI_COL_BORDER, 12);
+        {
+            UiRect av_title = ui_rect_make(av_box.x + pad18, av_box.y + ui_dp(10),
+                                           av_box.w - pad18 * 2, ui_dp(24));
+            int av_sz = ui_dp(compact ? 64 : 76);
+            UiRect av_pic = ui_rect_make(av_box.x + pad18,
+                                         av_box.y + ui_dp(compact ? 42 : 46),
+                                         av_sz, av_sz);
+            UiRect av_txt = ui_rect_make(av_pic.x + av_sz + ui_dp(12),
+                                         av_pic.y,
+                                         av_box.w - pad18 * 2 - av_sz - ui_dp(12),
+                                         av_sz);
+            wchar_t wnick[DDZ_NICK_LEN];
+            const wchar_t* status_line;
+            wchar_t av_info[128];
+            ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
+            ui_draw_text_rect(&av_title, L"玩家头像预览", UI_COL_ACCENT, 18, 1,
+                              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            avatar_gui_draw_preview_box(AVATAR_SLOT_LOCAL, &av_pic,
+                                        wnick[0] ? wnick : L"玩家", 1,
+                                        UI_COL_ACCENT, 10);
+            if (ps && ps->avatar_status[0] != L'\0') {
+                status_line = ps->avatar_status;
+            } else if (avatar_gui_has_local_custom()) {
+                status_line = L"自定义位图 (256x256)";
+            } else {
+                status_line = L"默认文本头像 (魔数回落)";
+            }
+            swprintf(av_info, 128, L"状态: %ls\n规格: 256x256 BMP\n传输: BASE64 分片同步",
+                     status_line);
+            ui_draw_text_rect(&av_txt, av_info, UI_COL_TEXT_MUTED, 13, 0,
+                              DT_LEFT | DT_VCENTER | DT_WORDBREAK);
+        }
     }
 
     /* Display preview card */
@@ -457,6 +506,9 @@ void page_settings_init(PageSettings* ps, AppState* app)
                        app->settings.ui_scale_pct);
     widget_slider_set_step(&ps->sld_ui_scale, DISPLAY_UI_SCALE_STEP_PCT);
     widget_slider_set_suffix(&ps->sld_ui_scale, L"%");
+    widget_button_init(&ps->btn_avatar_pick, zero, L"选择位图头像 (256x256)", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&ps->btn_avatar_clear, zero, L"恢复默认文本头像", WIDGET_BTN_STYLE_NEUTRAL);
+    ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
     widget_button_init(&ps->btn_back_menu, zero, L"返回主菜单", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&ps->btn_back_game, zero, L"返回游戏", WIDGET_BTN_STYLE_PRIMARY);
 
@@ -469,6 +521,8 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_MONITOR, &ps->dd_monitor, 50, 8);
     menu_scaffold_add_dropdown(&ps->sc, ID_SET_RESOLUTION, &ps->dd_resolution, 50, 8);
     menu_scaffold_add_slider(&ps->sc, ID_SET_UI_SCALE, &ps->sld_ui_scale, 44, 10);
+    menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_PICK, &ps->btn_avatar_pick, 38, 8);
+    menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_CLR, &ps->btn_avatar_clear, 38, 10);
 
     page_settings_set_return_page(ps, PAGE_MENU, app->win_w, app->win_h);
 }
@@ -530,6 +584,8 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     ps->sfx_preview_dirty = 0;
     ps->settings_dirty = 0;
     ps->ui_scale_pending_apply = 0;
+    ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
+    ps->avatar_status[0] = L'\0';
 }
 
 static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
@@ -667,6 +723,42 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
         }
         case ID_SET_UI_SCALE:
             ps->ui_scale_pending_apply = 1;
+            break;
+        case ID_SET_AVATAR_PICK: {
+            wchar_t wpath[DDZ_SETTINGS_AVATAR_PATH_CAP];
+            wchar_t err_w[96];
+            err_w[0] = L'\0';
+            sound_play(SND_CLICK);
+            if (avatar_gui_pick_file_dialog(wpath, DDZ_SETTINGS_AVATAR_PATH_CAP)) {
+                if (avatar_gui_load_local_file(wpath, err_w, 96)) {
+                    ui_wide_to_utf8(wpath, app->settings.avatar_path,
+                                    DDZ_SETTINGS_AVATAR_PATH_CAP);
+                    settings_store_save(&app->settings);
+                    ps->btn_avatar_clear.enabled = 1;
+                    wcsncpy(ps->avatar_status, L"已载入 256x256 位图", 95);
+                    ps->avatar_status[95] = L'\0';
+                    if (app->client && ddz_client_connected(app->client)) {
+                        ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
+                    }
+                } else {
+                    sound_play(SND_ERROR);
+                    wcsncpy(ps->avatar_status, err_w[0] ? err_w : L"头像加载失败", 95);
+                    ps->avatar_status[95] = L'\0';
+                }
+            }
+            break;
+        }
+        case ID_SET_AVATAR_CLR:
+            sound_play(SND_CLICK);
+            avatar_gui_clear_local();
+            app->settings.avatar_path[0] = '\0';
+            settings_store_save(&app->settings);
+            ps->btn_avatar_clear.enabled = 0;
+            wcsncpy(ps->avatar_status, L"已恢复默认文本头像", 95);
+            ps->avatar_status[95] = L'\0';
+            if (app->client && ddz_client_connected(app->client)) {
+                ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
+            }
             break;
         case ID_SET_BACK_MENU:
             return leave_settings_action(ps, app, SETTINGS_ACT_BACK);

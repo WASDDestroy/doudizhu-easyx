@@ -49,7 +49,8 @@ enum {
     DDZ_EV_ERROR,         /* value = 错误码 */
     DDZ_EV_DISCONNECTED,  /* 连接已断 */
     DDZ_EV_INFO,          /* 调试信息，可忽略 */
-    DDZ_EV_REMATCH_REQ    /* seat = 发起再来一局申请的座位；text = 发起申请的用户昵称 */
+    DDZ_EV_REMATCH_REQ,   /* seat = 发起再来一局申请的座位；text = 发起申请的用户昵称 */
+    DDZ_EV_AVATAR         /* seat = 更新头像的座位；value = 1 自定义位图 / 0 魔数回落默认头像 */
 };
 
 typedef struct {
@@ -115,6 +116,15 @@ int ddz_client_count(DdzClient* c, int seat);
 int ddz_client_hand(DdzClient* c, int* out, int cap);
 int ddz_client_connected(DdzClient* c);
 int ddz_client_nick(DdzClient* c, int seat, char* out, int cap);
+
+/* --------------------------------------------------------------- 头像 */
+/* 设置本地头像（NULL 或空串表示回落到魔数 DDZ_DEFAULT_AVATAR 的 BASE64）。
+   若已连接，会立即向服务端同步并广播给其他客户端。 */
+int ddz_client_set_avatar_b64(DdzClient* c, const char* b64);
+int ddz_client_set_avatar_bmp(DdzClient* c, const unsigned char* bmp, int bmp_len);
+int ddz_client_seat_has_avatar(DdzClient* c, int seat);
+int ddz_client_seat_avatar_b64(DdzClient* c, int seat, char* out, int cap);
+int ddz_client_seat_avatar_bmp(DdzClient* c, int seat, unsigned char* out, int cap);
 
 /* --------------------------------------------------------------- 局域网扫描 */
 

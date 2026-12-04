@@ -12,6 +12,7 @@
 #include "ddz_client.h"
 
 #include "tcp.h"
+#include "avatar_codec.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -33,10 +34,15 @@ struct DdzClient {
     DWORD               connect_start_tick;
 
     CRITICAL_SECTION    mu;
+    CRITICAL_SECTION    send_mu;
     DdzEvent            q[EV_QUEUE_MAX];
     int                 q_head;
     int                 q_count;
     char                err[256];
+
+    /* 本地待上传头像（跨重连保留，仅 ddz_client_free 释放） */
+    char*               local_avatar_b64;
+    int                 local_avatar_b64_len;
 
     /* 本地镜像 */
     int  my_seat;
@@ -50,6 +56,17 @@ struct DdzClient {
     int  hand_n;
     int  connected;
     char nick[DDZ_NUM_SEATS][DDZ_NICK_LEN];
+
+    /* 座位头像镜像及分片接收缓冲 */
+    char*          seat_avatar_b64[DDZ_NUM_SEATS];
+    int            seat_avatar_b64_len[DDZ_NUM_SEATS];
+    unsigned char* seat_avatar_bmp[DDZ_NUM_SEATS];
+    int            seat_avatar_bmp_len[DDZ_NUM_SEATS];
+    int            seat_avatar_is_custom[DDZ_NUM_SEATS];
+    char*          rx_avatar_buf[DDZ_NUM_SEATS];
+    int            rx_avatar_len[DDZ_NUM_SEATS];
+    int            rx_avatar_expected[DDZ_NUM_SEATS];
+    int            rx_avatar_active[DDZ_NUM_SEATS];
 };
 
 /* --------------------------------------------------------------- 工具 */
@@ -77,6 +94,86 @@ static int toi(const char* s, int def)
     v = strtol(s, &end, 10);
     if (!end || *end != '\0') return def;
     return (int)v;
+}
+
+/* 必须在持有 c->mu 锁时调用 */
+static void clear_rx_avatar_locked(DdzClient* c, int seat)
+{
+    if (!c || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    free(c->rx_avatar_buf[seat]);
+    c->rx_avatar_buf[seat] = NULL;
+    c->rx_avatar_len[seat] = 0;
+    c->rx_avatar_expected[seat] = 0;
+    c->rx_avatar_active[seat] = 0;
+}
+
+/* 必须在持有 c->mu 锁时调用 */
+static void clear_seat_avatar_locked(DdzClient* c, int seat)
+{
+    if (!c || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    free(c->seat_avatar_b64[seat]);
+    c->seat_avatar_b64[seat] = NULL;
+    c->seat_avatar_b64_len[seat] = 0;
+    free(c->seat_avatar_bmp[seat]);
+    c->seat_avatar_bmp[seat] = NULL;
+    c->seat_avatar_bmp_len[seat] = 0;
+    c->seat_avatar_is_custom[seat] = 0;
+}
+
+/* 必须在持有 c->mu 锁时调用 */
+static int set_local_avatar_default_locked(DdzClient* c)
+{
+    char magic_b64[64];
+    int len;
+    char* copy;
+    if (!c) return -1;
+    len = ddz_avatar_encode_magic_b64(magic_b64, (int)sizeof(magic_b64));
+    if (len <= 0) return -1;
+    copy = (char*)malloc((size_t)len + 1u);
+    if (!copy) return -1;
+    memcpy(copy, magic_b64, (size_t)len + 1u);
+    free(c->local_avatar_b64);
+    c->local_avatar_b64 = copy;
+    c->local_avatar_b64_len = len;
+    return 0;
+}
+
+static int send_avatar_b64_over_conn(DdzClient* c, const char* b64, int len)
+{
+    char line[DDZ_LINE_MAX];
+    NetConn* conn;
+    int off = 0;
+    int rc = 0;
+
+    if (!c || !b64 || len <= 0) return -1;
+    EnterCriticalSection(&c->mu);
+    conn = c->conn;
+    LeaveCriticalSection(&c->mu);
+    if (!conn) return -1;
+
+    EnterCriticalSection(&c->send_mu);
+    snprintf(line, sizeof(line), "AVATAR_BEGIN %d", len);
+    if (net_send_line(conn, line) != 0) {
+        rc = -1;
+    } else {
+        while (off < len) {
+            int chunk_len = len - off;
+            if (chunk_len > DDZ_AVATAR_CHUNK_B64_LEN) {
+                chunk_len = DDZ_AVATAR_CHUNK_B64_LEN;
+            }
+            snprintf(line, sizeof(line), "AVATAR_DATA %.*s", chunk_len, b64 + off);
+            if (net_send_line(conn, line) != 0) {
+                rc = -1;
+                break;
+            }
+            off += chunk_len;
+        }
+        if (rc == 0 && net_send_line(conn, "AVATAR_END") != 0) {
+            rc = -1;
+        }
+    }
+    LeaveCriticalSection(&c->send_mu);
+    return rc;
 }
 
 /* 必须在持有 c->mu 锁时调用 */
@@ -119,6 +216,7 @@ static void on_line(DdzClient* c, char* line)
     DdzEvent e;
     char* p = line;
     char* cmd;
+    int need_send_avatar = 0;
 
     memset(&e, 0, sizeof(e));
     e.seat = -1;
@@ -136,6 +234,7 @@ static void on_line(DdzClient* c, char* line)
         InterlockedExchange(&c->connecting, 0);
         e.type = DDZ_EV_CONNECTED;
         e.seat = c->my_seat;
+        need_send_avatar = 1;
     } else if (strcmp(cmd, "SEAT") == 0) {
         int seat = toi(next_tok(&p), -1);
         char* nick = next_tok(&p);
@@ -147,7 +246,11 @@ static void on_line(DdzClient* c, char* line)
         if (nick) snprintf(e.text, sizeof(e.text), "%s", nick);
     } else if (strcmp(cmd, "SEAT_LEAVE") == 0) {
         int seat = toi(next_tok(&p), -1);
-        if (seat >= 0 && seat < DDZ_NUM_SEATS) c->nick[seat][0] = '\0';
+        if (seat >= 0 && seat < DDZ_NUM_SEATS) {
+            c->nick[seat][0] = '\0';
+            clear_seat_avatar_locked(c, seat);
+            clear_rx_avatar_locked(c, seat);
+        }
         e.type = DDZ_EV_SEAT_LEAVE;
         e.seat = seat;
     } else if (strcmp(cmd, "START") == 0) {
@@ -262,6 +365,97 @@ static void on_line(DdzClient* c, char* line)
         } else if (seat >= 0 && seat < DDZ_NUM_SEATS && c->nick[seat][0] != '\0') {
             snprintf(e.text, sizeof(e.text), "%s", c->nick[seat]);
         }
+    } else if (strcmp(cmd, "AVATAR_BEGIN") == 0) {
+        int seat = toi(next_tok(&p), -1);
+        int total_len = toi(next_tok(&p), -1);
+        if (seat >= 0 && seat < DDZ_NUM_SEATS &&
+            total_len >= 1 && total_len <= DDZ_AVATAR_MAX_B64_LEN && (total_len % 4) == 0) {
+            clear_rx_avatar_locked(c, seat);
+            c->rx_avatar_buf[seat] = (char*)malloc((size_t)total_len + 1u);
+            if (c->rx_avatar_buf[seat]) {
+                c->rx_avatar_buf[seat][0] = '\0';
+                c->rx_avatar_expected[seat] = total_len;
+                c->rx_avatar_len[seat] = 0;
+                c->rx_avatar_active[seat] = 1;
+            }
+        }
+        LeaveCriticalSection(&c->mu);
+        return;
+    } else if (strcmp(cmd, "AVATAR_DATA") == 0) {
+        int seat = toi(next_tok(&p), -1);
+        char* chunk = next_tok(&p);
+        if (seat >= 0 && seat < DDZ_NUM_SEATS &&
+            c->rx_avatar_active[seat] && chunk && *chunk) {
+            int clen = (int)strlen(chunk);
+            if (ddz_b64_is_valid_chunk(chunk, clen) &&
+                c->rx_avatar_len[seat] + clen <= c->rx_avatar_expected[seat]) {
+                memcpy(c->rx_avatar_buf[seat] + c->rx_avatar_len[seat], chunk, (size_t)clen);
+                c->rx_avatar_len[seat] += clen;
+                c->rx_avatar_buf[seat][c->rx_avatar_len[seat]] = '\0';
+            } else {
+                clear_rx_avatar_locked(c, seat);
+            }
+        }
+        LeaveCriticalSection(&c->mu);
+        return;
+    } else if (strcmp(cmd, "AVATAR_END") == 0) {
+        int seat = toi(next_tok(&p), -1);
+        if (seat >= 0 && seat < DDZ_NUM_SEATS &&
+            c->rx_avatar_active[seat] &&
+            c->rx_avatar_buf[seat] &&
+            c->rx_avatar_len[seat] == c->rx_avatar_expected[seat]) {
+            char* b64 = c->rx_avatar_buf[seat];
+            int b64_len = c->rx_avatar_len[seat];
+            unsigned char* raw = (unsigned char*)malloc(DDZ_AVATAR_MAX_RAW_BYTES);
+            int raw_len = -1;
+            int accepted = 0;
+            int is_custom = 0;
+
+            if (raw) {
+                raw_len = ddz_b64_decode(b64, b64_len, raw, DDZ_AVATAR_MAX_RAW_BYTES);
+                if (raw_len > 0) {
+                    if (ddz_avatar_is_magic_raw(raw, raw_len)) {
+                        accepted = 1;
+                        is_custom = 0;
+                    } else if (ddz_avatar_validate_bmp(raw, raw_len, NULL, NULL, NULL)) {
+                        accepted = 1;
+                        is_custom = 1;
+                    }
+                }
+            }
+
+            if (accepted) {
+                clear_seat_avatar_locked(c, seat);
+                c->seat_avatar_b64[seat] = b64;
+                c->seat_avatar_b64_len[seat] = b64_len;
+                c->rx_avatar_buf[seat] = NULL;
+                c->rx_avatar_len[seat] = 0;
+                c->rx_avatar_expected[seat] = 0;
+                c->rx_avatar_active[seat] = 0;
+
+                if (is_custom) {
+                    unsigned char* bmp_exact = (unsigned char*)realloc(raw, (size_t)raw_len);
+                    c->seat_avatar_bmp[seat] = bmp_exact ? bmp_exact : raw;
+                    c->seat_avatar_bmp_len[seat] = raw_len;
+                    c->seat_avatar_is_custom[seat] = 1;
+                    raw = NULL;
+                } else {
+                    c->seat_avatar_is_custom[seat] = 0;
+                }
+                e.type = DDZ_EV_AVATAR;
+                e.seat = seat;
+                e.value = is_custom;
+            } else {
+                clear_rx_avatar_locked(c, seat);
+            }
+            free(raw);
+        } else if (seat >= 0 && seat < DDZ_NUM_SEATS) {
+            clear_rx_avatar_locked(c, seat);
+        }
+        if (e.type == DDZ_EV_NONE) {
+            LeaveCriticalSection(&c->mu);
+            return;
+        }
     } else if (strcmp(cmd, "PONG") == 0) {
         LeaveCriticalSection(&c->mu);
         return;
@@ -272,6 +466,24 @@ static void on_line(DdzClient* c, char* line)
 
     enqueue_event_locked(c, &e);
     LeaveCriticalSection(&c->mu);
+
+    if (need_send_avatar) {
+        char* copy_b64 = NULL;
+        int copy_len = 0;
+        EnterCriticalSection(&c->mu);
+        if (c->local_avatar_b64 && c->local_avatar_b64_len > 0) {
+            copy_len = c->local_avatar_b64_len;
+            copy_b64 = (char*)malloc((size_t)copy_len + 1u);
+            if (copy_b64) {
+                memcpy(copy_b64, c->local_avatar_b64, (size_t)copy_len + 1u);
+            }
+        }
+        LeaveCriticalSection(&c->mu);
+        if (copy_b64) {
+            send_avatar_b64_over_conn(c, copy_b64, copy_len);
+            free(copy_b64);
+        }
+    }
 }
 
 /* --------------------------------------------------------------- 收包线程 */
@@ -282,8 +494,20 @@ static void recv_loop(DdzClient* c)
 
     while (InterlockedCompareExchange(&c->alive, 0, 0) != 0) {
         int r;
+        int has_out = 0;
 
         if (!c->conn) break;
+
+        EnterCriticalSection(&c->send_mu);
+        if (c->conn && net_has_pending(c->conn)) {
+            if (net_send_pending(c->conn) < 0) {
+                LeaveCriticalSection(&c->send_mu);
+                fail_and_disconnect(c, "send error");
+                break;
+            }
+            has_out = net_has_pending(c->conn);
+        }
+        LeaveCriticalSection(&c->send_mu);
 
         r = net_recv_line(c->conn, line, sizeof(line));
         if (r > 0) {
@@ -301,8 +525,8 @@ static void recv_loop(DdzClient* c)
                     break;
                 }
             }
-            /* 没有完整行：睡 5ms 再看，避免空转烧 CPU */
-            Sleep(5);
+            /* 没有完整行：睡 1ms/5ms 再看，避免空转烧 CPU */
+            Sleep(has_out ? 1 : 5);
             continue;
         }
 
@@ -464,16 +688,19 @@ DdzClient* ddz_client_new(void)
     if (!c) { net_shutdown(); return NULL; }
 
     InitializeCriticalSection(&c->mu);
+    InitializeCriticalSection(&c->send_mu);
     c->my_seat = -1;
     c->phase = DDZ_PHASE_WAITING;
     c->turn = -1;
     c->landlord = -1;
     c->mult = 1;
+    set_local_avatar_default_locked(c);
     return c;
 }
 
 static void reset_mirror_locked(DdzClient* c)
 {
+    int i;
     c->q_head = 0;
     c->q_count = 0;
     c->err[0] = '\0';
@@ -488,6 +715,10 @@ static void reset_mirror_locked(DdzClient* c)
     c->hand_n = 0;
     c->connected = 0;
     memset(c->nick, 0, sizeof(c->nick));
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        clear_seat_avatar_locked(c, i);
+        clear_rx_avatar_locked(c, i);
+    }
 }
 
 int ddz_client_connect(DdzClient* c, const char* host, int port, const char* nick)
@@ -502,6 +733,10 @@ int ddz_client_connect(DdzClient* c, const char* host, int port, const char* nic
         CloseHandle(c->th);
         c->th = NULL;
     }
+
+    EnterCriticalSection(&c->mu);
+    reset_mirror_locked(c);
+    LeaveCriticalSection(&c->mu);
 
     c->async_connect = 0;
     InterlockedExchange(&c->connecting, 0);
@@ -610,8 +845,17 @@ void ddz_client_close(DdzClient* c)
 
 void ddz_client_free(DdzClient* c)
 {
+    int i;
     if (!c) return;
     ddz_client_close(c);
+    for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+        clear_seat_avatar_locked(c, i);
+        clear_rx_avatar_locked(c, i);
+    }
+    free(c->local_avatar_b64);
+    c->local_avatar_b64 = NULL;
+    c->local_avatar_b64_len = 0;
+    DeleteCriticalSection(&c->send_mu);
     DeleteCriticalSection(&c->mu);
     free(c);
     net_shutdown();
@@ -624,6 +868,7 @@ static int send_cmd(DdzClient* c, const char* fmt, ...)
     char buf[DDZ_LINE_MAX];
     va_list ap;
     NetConn* conn;
+    int send_rc;
 
     if (!c) return -1;
     EnterCriticalSection(&c->mu);
@@ -635,7 +880,11 @@ static int send_cmd(DdzClient* c, const char* fmt, ...)
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
-    if (net_send_line(conn, buf) != 0) {
+    EnterCriticalSection(&c->send_mu);
+    send_rc = net_send_line(conn, buf);
+    LeaveCriticalSection(&c->send_mu);
+
+    if (send_rc != 0) {
         EnterCriticalSection(&c->mu);
         snprintf(c->err, sizeof(c->err), "send failed");
         LeaveCriticalSection(&c->mu);
@@ -655,6 +904,7 @@ int ddz_client_play(DdzClient* c, const int* cards, int n)
     char buf[DDZ_LINE_MAX];
     int i, m;
     NetConn* conn;
+    int send_rc;
 
     if (!c) return -1;
     EnterCriticalSection(&c->mu);
@@ -671,7 +921,10 @@ int ddz_client_play(DdzClient* c, const int* cards, int n)
         if (w < 0) break;
         m += w;
     }
-    if (net_send_line(conn, buf) != 0) return -1;
+    EnterCriticalSection(&c->send_mu);
+    send_rc = net_send_line(conn, buf);
+    LeaveCriticalSection(&c->send_mu);
+    if (send_rc != 0) return -1;
     return 0;
 }
 
@@ -804,6 +1057,119 @@ int ddz_client_nick(DdzClient* c, int seat, char* out, int cap)
     EnterCriticalSection(&c->mu);
     snprintf(out, (size_t)cap, "%s", c->nick[seat]);
     len = (int)strlen(out);
+    LeaveCriticalSection(&c->mu);
+    return len;
+}
+
+int ddz_client_set_avatar_b64(DdzClient* c, const char* b64)
+{
+    char magic_b64[64];
+    const char* src = b64;
+    int len;
+    int is_magic = 0;
+    char* copy;
+    int is_conn = 0;
+
+    if (!c) return -1;
+    if (!src || !*src) {
+        len = ddz_avatar_encode_magic_b64(magic_b64, (int)sizeof(magic_b64));
+        if (len <= 0) return -1;
+        src = magic_b64;
+    } else {
+        size_t slen = strlen(src);
+        if (slen == 0 || slen > (size_t)DDZ_AVATAR_MAX_B64_LEN) return -1;
+        len = (int)slen;
+        if (!ddz_avatar_validate_b64(src, len, &is_magic)) return -1;
+    }
+
+    copy = (char*)malloc((size_t)len + 1u);
+    if (!copy) return -1;
+    memcpy(copy, src, (size_t)len);
+    copy[len] = '\0';
+
+    EnterCriticalSection(&c->mu);
+    free(c->local_avatar_b64);
+    c->local_avatar_b64 = copy;
+    c->local_avatar_b64_len = len;
+    is_conn = c->connected;
+    LeaveCriticalSection(&c->mu);
+
+    if (is_conn) {
+        return send_avatar_b64_over_conn(c, src, len);
+    }
+    return 0;
+}
+
+int ddz_client_set_avatar_bmp(DdzClient* c, const unsigned char* bmp, int bmp_len)
+{
+    int b64_len;
+    char* b64;
+    int rc;
+
+    if (!c) return -1;
+    if (!bmp || bmp_len <= 0) {
+        return ddz_client_set_avatar_b64(c, NULL);
+    }
+    if (!ddz_avatar_validate_bmp(bmp, bmp_len, NULL, NULL, NULL)) {
+        return -1;
+    }
+    b64_len = ddz_b64_encoded_len(bmp_len);
+    if (b64_len <= 0 || b64_len > DDZ_AVATAR_MAX_B64_LEN) return -1;
+
+    b64 = (char*)malloc((size_t)b64_len + 1u);
+    if (!b64) return -1;
+    if (ddz_b64_encode(bmp, bmp_len, b64, b64_len + 1) < 0) {
+        free(b64);
+        return -1;
+    }
+    rc = ddz_client_set_avatar_b64(c, b64);
+    free(b64);
+    return rc;
+}
+
+int ddz_client_seat_has_avatar(DdzClient* c, int seat)
+{
+    int v = 0;
+    if (!c || seat < 0 || seat >= DDZ_NUM_SEATS) return 0;
+    EnterCriticalSection(&c->mu);
+    v = c->seat_avatar_is_custom[seat] ? 1 : 0;
+    LeaveCriticalSection(&c->mu);
+    return v;
+}
+
+int ddz_client_seat_avatar_b64(DdzClient* c, int seat, char* out, int cap)
+{
+    int len = 0;
+    if (!c || !out || cap <= 0 || seat < 0 || seat >= DDZ_NUM_SEATS) return -1;
+    out[0] = '\0';
+    EnterCriticalSection(&c->mu);
+    if (c->seat_avatar_b64[seat] && c->seat_avatar_b64_len[seat] > 0) {
+        len = c->seat_avatar_b64_len[seat];
+        if (cap <= len) {
+            LeaveCriticalSection(&c->mu);
+            return -1;
+        }
+        memcpy(out, c->seat_avatar_b64[seat], (size_t)len + 1u);
+    }
+    LeaveCriticalSection(&c->mu);
+    return len;
+}
+
+int ddz_client_seat_avatar_bmp(DdzClient* c, int seat, unsigned char* out, int cap)
+{
+    int len = 0;
+    if (!c || !out || cap <= 0 || seat < 0 || seat >= DDZ_NUM_SEATS) return -1;
+    EnterCriticalSection(&c->mu);
+    if (c->seat_avatar_is_custom[seat] &&
+        c->seat_avatar_bmp[seat] &&
+        c->seat_avatar_bmp_len[seat] > 0) {
+        len = c->seat_avatar_bmp_len[seat];
+        if (cap < len) {
+            LeaveCriticalSection(&c->mu);
+            return -1;
+        }
+        memcpy(out, c->seat_avatar_bmp[seat], (size_t)len);
+    }
     LeaveCriticalSection(&c->mu);
     return len;
 }

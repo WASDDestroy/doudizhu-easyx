@@ -158,6 +158,10 @@ static void handle(const DdzEvent* e, int* rounds_done, int want_rounds)
         printf("[rematch] seat %d (%s) requested rematch\n", e->seat, e->text);
         break;
 
+    case DDZ_EV_AVATAR:
+        printf("[avatar] seat %d (%s)\n", e->seat, e->value ? "256x256 bitmap" : "default magic fallback");
+        break;
+
     default:
         break;
     }

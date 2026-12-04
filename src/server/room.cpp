@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "tcp.h"
+#include "avatar_codec.h"
 #include "game.h"
 #include "ddz_server.h"
 #include "ddz_bot.h"
@@ -36,6 +37,13 @@ struct DdzServer {
     int             joined[DDZ_NUM_SEATS];
     int             ready[DDZ_NUM_SEATS];
     int             is_bot[DDZ_NUM_SEATS];
+
+    char*           avatar_b64[DDZ_NUM_SEATS];
+    int             avatar_b64_len[DDZ_NUM_SEATS];
+    char*           avatar_rx[DDZ_NUM_SEATS];
+    int             avatar_rx_len[DDZ_NUM_SEATS];
+    int             avatar_rx_expected[DDZ_NUM_SEATS];
+    int             avatar_rx_active[DDZ_NUM_SEATS];
 
     DdzGame*        game;
     DdzOutbox*      out;          /* 64KB，放堆上 */
@@ -175,6 +183,95 @@ static void broadcast_except(DdzServer* s, int exclude_seat, const char* fmt, ..
 
     for (k = 0; k < DDZ_NUM_SEATS; ++k) {
         if (k != exclude_seat) deliver(s, k, buf);
+    }
+}
+
+/* ----------------------------------------------------------- 头像缓冲 */
+
+static void clear_avatar_rx(DdzServer* s, int seat)
+{
+    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    free(s->avatar_rx[seat]);
+    s->avatar_rx[seat] = NULL;
+    s->avatar_rx_len[seat] = 0;
+    s->avatar_rx_expected[seat] = 0;
+    s->avatar_rx_active[seat] = 0;
+}
+
+static void clear_avatar_stored(DdzServer* s, int seat)
+{
+    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    free(s->avatar_b64[seat]);
+    s->avatar_b64[seat] = NULL;
+    s->avatar_b64_len[seat] = 0;
+}
+
+static int set_seat_avatar_b64(DdzServer* s, int seat, const char* b64, int len)
+{
+    char* copy;
+    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS || !b64 || len <= 0) return -1;
+    copy = (char*)malloc((size_t)len + 1u);
+    if (!copy) return -1;
+    memcpy(copy, b64, (size_t)len);
+    copy[len] = '\0';
+    free(s->avatar_b64[seat]);
+    s->avatar_b64[seat] = copy;
+    s->avatar_b64_len[seat] = len;
+    return 0;
+}
+
+static void set_seat_avatar_default(DdzServer* s, int seat)
+{
+    char magic_b64[64];
+    int len;
+    if (!s || seat < 0 || seat >= DDZ_NUM_SEATS) return;
+    len = ddz_avatar_encode_magic_b64(magic_b64, (int)sizeof(magic_b64));
+    if (len > 0) {
+        set_seat_avatar_b64(s, seat, magic_b64, len);
+    }
+}
+
+static void deliver_seat_avatar(DdzServer* s, int dst_seat, int src_seat)
+{
+    char line[DDZ_LINE_MAX];
+    const char* b64;
+    int total_len;
+    int off = 0;
+
+    if (!s || dst_seat < 0 || dst_seat >= DDZ_NUM_SEATS ||
+        src_seat < 0 || src_seat >= DDZ_NUM_SEATS) {
+        return;
+    }
+    if (!s->conn[dst_seat]) return;
+    if (!s->avatar_b64[src_seat] || s->avatar_b64_len[src_seat] <= 0) {
+        set_seat_avatar_default(s, src_seat);
+    }
+    b64 = s->avatar_b64[src_seat];
+    total_len = s->avatar_b64_len[src_seat];
+    if (!b64 || total_len <= 0) return;
+
+    snprintf(line, sizeof(line), "AVATAR_BEGIN %d %d", src_seat, total_len);
+    deliver(s, dst_seat, line);
+
+    while (off < total_len) {
+        int chunk_len = total_len - off;
+        if (chunk_len > DDZ_AVATAR_CHUNK_B64_LEN) {
+            chunk_len = DDZ_AVATAR_CHUNK_B64_LEN;
+        }
+        snprintf(line, sizeof(line), "AVATAR_DATA %d %.*s", src_seat, chunk_len, b64 + off);
+        deliver(s, dst_seat, line);
+        off += chunk_len;
+    }
+
+    snprintf(line, sizeof(line), "AVATAR_END %d", src_seat);
+    deliver(s, dst_seat, line);
+}
+
+static void broadcast_seat_avatar(DdzServer* s, int src_seat)
+{
+    int k;
+    for (k = 0; k < DDZ_NUM_SEATS; ++k) {
+        deliver_seat_avatar(s, k, src_seat);
     }
 }
 
@@ -530,6 +627,8 @@ static void on_disconnect(DdzServer* s, int seat)
     s->joined[seat] = 0;
     s->ready[seat] = 0;
     s->nick[seat][0] = '\0';
+    clear_avatar_rx(s, seat);
+    clear_avatar_stored(s, seat);
 
     vlog(s, "[room] seat %d disconnected", seat);
 
@@ -581,6 +680,8 @@ static void handle_line(DdzServer* s, int seat, char* line)
         strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
         s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
         s->joined[seat] = 1;
+        clear_avatar_rx(s, seat);
+        set_seat_avatar_default(s, seat);
 
         {
             char buf[DDZ_LINE_MAX];
@@ -591,6 +692,7 @@ static void handle_line(DdzServer* s, int seat, char* line)
                 if (k != seat && (s->joined[k] || s->is_bot[k])) {
                     snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
                     deliver(s, seat, buf);
+                    deliver_seat_avatar(s, seat, k);
                 }
             }
         }
@@ -691,6 +793,74 @@ static void handle_line(DdzServer* s, int seat, char* line)
         return;
     }
 
+    if (strcmp(cmd, "AVATAR_BEGIN") == 0) {
+        char* tok = next_tok(&p);
+        int total_len = 0;
+        if (!parse_int(tok, &total_len) || next_tok(&p) != NULL ||
+            total_len < 1 || total_len > DDZ_AVATAR_MAX_B64_LEN || (total_len % 4) != 0) {
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        clear_avatar_rx(s, seat);
+        s->avatar_rx[seat] = (char*)malloc((size_t)total_len + 1u);
+        if (!s->avatar_rx[seat]) {
+            send_err(s, seat, DDZ_ERR_INTERNAL);
+            return;
+        }
+        s->avatar_rx[seat][0] = '\0';
+        s->avatar_rx_expected[seat] = total_len;
+        s->avatar_rx_len[seat] = 0;
+        s->avatar_rx_active[seat] = 1;
+        return;
+    }
+
+    if (strcmp(cmd, "AVATAR_DATA") == 0) {
+        char* chunk = next_tok(&p);
+        int clen;
+        if (!s->avatar_rx_active[seat] || !chunk || !*chunk || next_tok(&p) != NULL) {
+            clear_avatar_rx(s, seat);
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        clen = (int)strlen(chunk);
+        if (!ddz_b64_is_valid_chunk(chunk, clen) ||
+            s->avatar_rx_len[seat] + clen > s->avatar_rx_expected[seat]) {
+            clear_avatar_rx(s, seat);
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        memcpy(s->avatar_rx[seat] + s->avatar_rx_len[seat], chunk, (size_t)clen);
+        s->avatar_rx_len[seat] += clen;
+        s->avatar_rx[seat][s->avatar_rx_len[seat]] = '\0';
+        return;
+    }
+
+    if (strcmp(cmd, "AVATAR_END") == 0) {
+        int is_magic = 0;
+        if (next_tok(&p) != NULL ||
+            !s->avatar_rx_active[seat] ||
+            s->avatar_rx_len[seat] != s->avatar_rx_expected[seat] ||
+            !s->avatar_rx[seat]) {
+            clear_avatar_rx(s, seat);
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (!ddz_avatar_validate_b64(s->avatar_rx[seat], s->avatar_rx_len[seat], &is_magic)) {
+            clear_avatar_rx(s, seat);
+            send_err(s, seat, DDZ_ERR_BAD_COMMAND);
+            return;
+        }
+        if (set_seat_avatar_b64(s, seat, s->avatar_rx[seat], s->avatar_rx_len[seat]) != 0) {
+            clear_avatar_rx(s, seat);
+            send_err(s, seat, DDZ_ERR_INTERNAL);
+            return;
+        }
+        clear_avatar_rx(s, seat);
+        vlog(s, "[room] seat %d avatar updated (%s)", seat, is_magic ? "default" : "bitmap");
+        broadcast_seat_avatar(s, seat);
+        return;
+    }
+
     send_err(s, seat, DDZ_ERR_BAD_COMMAND);
 }
 
@@ -753,6 +923,8 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
         s->ready[seat] = 0;
         strncpy(s->nick[seat], nick, DDZ_NICK_LEN - 1);
         s->nick[seat][DDZ_NICK_LEN - 1] = '\0';
+        clear_avatar_rx(s, seat);
+        set_seat_avatar_default(s, seat);
 
         vlog(s, "[room] seat %d joined (%s)", seat, s->nick[seat]);
 
@@ -765,6 +937,7 @@ static void handle_pending_line(DdzServer* s, int slot, char* line)
                 if (k != seat && (s->joined[k] || s->is_bot[k])) {
                     snprintf(buf, sizeof(buf), "SEAT %d %s", k, s->nick[k]);
                     deliver(s, seat, buf);
+                    deliver_seat_avatar(s, seat, k);
                 }
             }
         }
@@ -843,7 +1016,11 @@ static void pump_conn(DdzServer* s, int seat)
 
         r = net_recv_line(s->conn[seat], line, sizeof(line));
         if (r > 0) {
-            vlog(s, "  recv %d: %s", seat, line);
+            if (strncmp(line, "AVATAR_DATA ", 12) == 0) {
+                vlog(s, "  recv %d: AVATAR_DATA (%d bytes)", seat, r);
+            } else {
+                vlog(s, "  recv %d: %s", seat, line);
+            }
             handle_line(s, seat, line);
             if (!s->conn[seat]) return;
             continue;
@@ -869,6 +1046,7 @@ static void step(DdzServer* s)
     SOCKET lh, uh;
     DWORD now;
     int i, j, rc;
+    int has_buffered_in = 0;
 
     FD_ZERO(&rd);
     FD_ZERO(&wr);
@@ -881,6 +1059,7 @@ static void step(DdzServer* s)
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (!s->conn[i]) continue;
+        if (net_has_input(s->conn[i])) has_buffered_in = 1;
         {
             intptr_t h = net_handle(s->conn[i]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
@@ -891,6 +1070,7 @@ static void step(DdzServer* s)
 
     for (j = 0; j < DDZ_MAX_PENDING; ++j) {
         if (!s->pending[j]) continue;
+        if (net_has_input(s->pending[j])) has_buffered_in = 1;
         {
             intptr_t h = net_handle(s->pending[j]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
@@ -900,14 +1080,14 @@ static void step(DdzServer* s)
     }
 
     tv.tv_sec = 0;
-    tv.tv_usec = 10000;   /* 10ms：足够跟手，也不会空转烧 CPU */
+    tv.tv_usec = has_buffered_in ? 0 : 10000;   /* 10ms：足够跟手，也不会空转烧 CPU */
     rc = select(0, &rd, &wr, NULL, &tv);
 
-    if (rc > 0) {
-        if (lh != INVALID_SOCKET && FD_ISSET(lh, &rd)) {
+    if (rc >= 0) {
+        if (rc > 0 && lh != INVALID_SOCKET && FD_ISSET(lh, &rd)) {
             accept_new(s);
         }
-        if (uh != INVALID_SOCKET && FD_ISSET(uh, &rd)) {
+        if (rc > 0 && uh != INVALID_SOCKET && FD_ISSET(uh, &rd)) {
             pump_udp(s);
         }
         for (i = 0; i < DDZ_NUM_SEATS; ++i) {
@@ -915,14 +1095,18 @@ static void step(DdzServer* s)
             if (!s->conn[i]) continue;
             h = net_handle(s->conn[i]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
-            if (FD_ISSET((SOCKET)h, &rd)) pump_conn(s, i);
+            if ((rc > 0 && FD_ISSET((SOCKET)h, &rd)) || net_has_input(s->conn[i])) {
+                pump_conn(s, i);
+            }
         }
         for (j = 0; j < DDZ_MAX_PENDING; ++j) {
             intptr_t h;
             if (!s->pending[j]) continue;
             h = net_handle(s->pending[j]);
             if (h == (intptr_t)INVALID_SOCKET) continue;
-            if (FD_ISSET((SOCKET)h, &rd)) pump_pending(s, j);
+            if ((rc > 0 && FD_ISSET((SOCKET)h, &rd)) || net_has_input(s->pending[j])) {
+                pump_pending(s, j);
+            }
         }
     }
 
@@ -951,7 +1135,9 @@ static void step(DdzServer* s)
                     s->is_bot[i] = 1;
                     s->ready[i] = 1;
                     snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+                    set_seat_avatar_default(s, i);
                     broadcast(s, "SEAT %d %s", i, s->nick[i]);
+                    broadcast_seat_avatar(s, i);
                 }
             }
         }
@@ -1023,6 +1209,7 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         s->conn[i] = NULL;
         if (s->is_bot[i]) {
             snprintf(s->nick[i], DDZ_NICK_LEN, "Bot%d", i + 1);
+            set_seat_avatar_default(s, i);
         } else {
             s->nick[i][0] = '\0';
         }
@@ -1108,6 +1295,8 @@ void ddz_server_free(DdzServer* s)
 
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         if (s->conn[i]) { net_close(s->conn[i]); s->conn[i] = NULL; }
+        clear_avatar_rx(s, i);
+        clear_avatar_stored(s, i);
     }
     for (i = 0; i < DDZ_MAX_PENDING; ++i) {
         close_pending(s, i);

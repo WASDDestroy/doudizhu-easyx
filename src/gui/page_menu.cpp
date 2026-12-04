@@ -1,5 +1,7 @@
 #include "page_menu.h"
 #include "widgets/widget_card.h"
+#include "avatar_gui.h"
+#include "settings_store.h"
 #include "tcp.h"
 
 #include <stdio.h>
@@ -47,6 +49,8 @@ static void sync_join_controls(PageMenu* pm)
     lock = pm->join_pending ? 1 : 0;
 
     pm->btn_edit_nick.enabled = !lock;
+    pm->btn_pick_avatar.enabled = !lock;
+    pm->btn_clear_avatar.enabled = (!lock && avatar_gui_has_local_custom()) ? 1 : 0;
     pm->btn_bot_cycle.enabled = !lock;
     pm->btn_host_port.enabled = !lock;
     pm->btn_host_start.enabled = !lock;
@@ -93,10 +97,26 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
                        ui_rect_make(r->x + r->w - ui_dp(134), r->y + ui_dp(compact ? 16 : 22),
                                     ui_dp(108), ui_dp(36)),
                        L"返回主视觉", 0);
-    widget_button_init(&pm->btn_edit_nick,
-                       ui_rect_make(r->x + pad, r->y + ui_dp(compact ? 60 : 74),
-                                    ui_dp(150), ui_dp(36)),
-                       L"修改我的昵称", 0);
+    {
+        int row_y = r->y + ui_dp(compact ? 60 : 74);
+        int av_sz = ui_dp(36);
+        int clr_w = ui_dp(96);
+        int pick_w = ui_dp(106);
+        int gap8 = ui_dp(8);
+        pm->avatar_preview_rect = ui_rect_make(r->x + pad, row_y, av_sz, av_sz);
+        widget_button_init(&pm->btn_edit_nick,
+                           ui_rect_make(r->x + pad + av_sz + gap8, row_y,
+                                        ui_dp(128), av_sz),
+                           L"修改昵称", 0);
+        widget_button_init(&pm->btn_clear_avatar,
+                           ui_rect_make(r->x + r->w - pad - clr_w, row_y,
+                                        clr_w, av_sz),
+                           L"清除头像", 0);
+        widget_button_init(&pm->btn_pick_avatar,
+                           ui_rect_make(pm->btn_clear_avatar.rect.x - gap8 - pick_w, row_y,
+                                        pick_w, av_sz),
+                           L"选择头像", 0);
+    }
 
     /* Left card: Host room */
     {
@@ -404,8 +424,7 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     int min_ch = ui_dp(210);
     UiRect hdr_r = ui_rect_make(r->x + pad, r->y + ui_dp(compact ? 14 : 20),
                                 r->w - ui_dp(180), ui_dp(38));
-    UiRect nick_r = ui_rect_make(r->x + pad + ui_dp(166), r->y + ui_dp(compact ? 60 : 74),
-                                 r->w - pad * 2 - ui_dp(170), ui_dp(36));
+    UiRect nick_r;
     UiRect host_card, join_card, err_r;
     wchar_t wbuf[128];
     wchar_t wip[64];
@@ -413,13 +432,22 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     if (card_h < min_ch) card_h = min_ch;
 
+    {
+        int nx = pm->btn_edit_nick.rect.x + pm->btn_edit_nick.rect.w + ui_dp(10);
+        int nw = pm->btn_pick_avatar.rect.x - ui_dp(8) - nx;
+        if (nw < ui_dp(60)) nw = ui_dp(60);
+        nick_r = ui_rect_make(nx, pm->btn_edit_nick.rect.y, nw, pm->btn_edit_nick.rect.h);
+    }
+
     ui_draw_text_rect(&hdr_r, L"局域网联机大厅", UI_COL_ACCENT, 26, 1,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     ui_utf8_to_wide(app->lan.nick, wnick, DDZ_NICK_LEN);
-    swprintf(wbuf, 128, L"当前昵称: %ls", wnick[0] ? wnick : L"玩家");
-    ui_draw_text_rect(&nick_r, wbuf, UI_COL_TEXT, 18, 0,
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    avatar_gui_draw_preview_box(AVATAR_SLOT_LOCAL, &pm->avatar_preview_rect,
+                                wnick[0] ? wnick : L"玩家", 1, UI_COL_ACCENT, 8);
+    swprintf(wbuf, 128, L"昵称: %ls", wnick[0] ? wnick : L"玩家");
+    ui_draw_text_rect(&nick_r, wbuf, UI_COL_TEXT, 16, 0,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     host_card = ui_rect_make(r->x + pad, card_top, col_w, card_h);
     join_card = ui_rect_make(r->x + pad * 2 + col_w, card_top, col_w, card_h);
@@ -458,6 +486,8 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
 
     widget_button_draw(&pm->btn_lan_close);
     widget_button_draw(&pm->btn_edit_nick);
+    widget_button_draw(&pm->btn_pick_avatar);
+    widget_button_draw(&pm->btn_clear_avatar);
     widget_button_draw(&pm->btn_bot_cycle);
     widget_button_draw(&pm->btn_host_port);
     widget_button_draw(&pm->btn_host_start);
@@ -567,6 +597,31 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         edit_text_with_inputbox(L"请输入玩家昵称 (不含空格):", L"修改昵称",
                                 app->lan.nick, DDZ_NICK_LEN, 1);
         refresh_nick_label(pm, app);
+        return;
+    }
+    if (widget_button_handle(&pm->btn_pick_avatar, msg)) {
+        wchar_t wpath[DDZ_SETTINGS_AVATAR_PATH_CAP];
+        wchar_t err_w[96];
+        err_w[0] = L'\0';
+        if (avatar_gui_pick_file_dialog(wpath, DDZ_SETTINGS_AVATAR_PATH_CAP)) {
+            if (avatar_gui_load_local_file(wpath, err_w, 96)) {
+                ui_wide_to_utf8(wpath, app->settings.avatar_path,
+                                DDZ_SETTINGS_AVATAR_PATH_CAP);
+                settings_store_save(&app->settings);
+                page_menu_set_error(pm, L"");
+            } else {
+                page_menu_set_error(pm, err_w[0] ? err_w : L"头像加载失败");
+            }
+            sync_join_controls(pm);
+        }
+        return;
+    }
+    if (widget_button_handle(&pm->btn_clear_avatar, msg)) {
+        avatar_gui_clear_local();
+        app->settings.avatar_path[0] = '\0';
+        settings_store_save(&app->settings);
+        page_menu_set_error(pm, L"");
+        sync_join_controls(pm);
         return;
     }
     if (widget_button_handle(&pm->btn_bot_cycle, msg)) {
@@ -825,7 +880,9 @@ MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg)
                 return MENU_ACT_CANCEL_JOIN;
             }
             pm->show_lan_panel = !pm->show_lan_panel;
-            if (!pm->show_lan_panel) {
+            if (pm->show_lan_panel) {
+                sync_join_controls(pm);
+            } else {
                 page_menu_stop_scan(pm);
             }
             page_menu_set_error(pm, L"");

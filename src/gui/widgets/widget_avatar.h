@@ -17,6 +17,7 @@ typedef struct {
     int              no_low_warn;
     int              rematch_req;
     int              avatar_seed;
+    int              avatar_slot;
     WidgetHoverState hover;
 } WidgetAvatar;
 

@@ -70,7 +70,7 @@ static int resolve_default_path(wchar_t* out, int cap)
 
 static void load_from_stream(FILE* fp, AppSettings* s)
 {
-    char line[256];
+    char line[1024];
     while (fgets(line, sizeof(line), fp) != NULL) {
         char* p = trim_inplace(line);
         char* eq;
@@ -105,6 +105,9 @@ static void load_from_stream(FILE* fp, AppSettings* s)
         } else if (strcmp(key, "monitor_device") == 0) {
             strncpy(s->monitor_device, val, DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
             s->monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
+        } else if (strcmp(key, "avatar_path") == 0) {
+            strncpy(s->avatar_path, val, DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
+            s->avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP - 1] = '\0';
         }
     }
     settings_store_sanitize(s);
@@ -127,7 +130,8 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "resolution_idx=%d\n"
                  "monitor_idx=%d\n"
                  "ui_scale_pct=%d\n"
-                 "monitor_device=%s\n",
+                 "monitor_device=%s\n"
+                 "avatar_path=%s\n",
                  clean.music_volume,
                  clean.sfx_volume,
                  clean.muted,
@@ -137,7 +141,8 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  clean.resolution_idx,
                  clean.monitor_idx,
                  clean.ui_scale_pct,
-                 clean.monitor_device);
+                 clean.monitor_device,
+                 clean.avatar_path);
     return (rc > 0) ? 1 : 0;
 }
 
@@ -154,6 +159,7 @@ void settings_store_defaults(AppSettings* s)
     s->monitor_idx = -1;
     s->ui_scale_pct = DISPLAY_UI_SCALE_DEF_PCT;
     s->monitor_device[0] = '\0';
+    s->avatar_path[0] = '\0';
 }
 
 void settings_store_sanitize(AppSettings* s)
@@ -178,6 +184,13 @@ void settings_store_sanitize(AppSettings* s)
     }
     if (s->monitor_idx < 0) {
         s->monitor_device[0] = '\0';
+    }
+    s->avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP - 1] = '\0';
+    for (i = 0; s->avatar_path[i] != '\0'; ++i) {
+        if (s->avatar_path[i] == '\r' || s->avatar_path[i] == '\n') {
+            s->avatar_path[i] = '\0';
+            break;
+        }
     }
 }
 

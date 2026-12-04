@@ -52,6 +52,7 @@ int          net_recv_line(NetConn* c, char* buf, int cap);
 int          net_send_line(NetConn* c, const char* s);      /* 追加 '\n' */
 int          net_send_pending(NetConn* c);                  /* 0=发完 >0=剩 <0=错 */
 int          net_has_pending(NetConn* c);
+int          net_has_input(NetConn* c);
 void         net_close(NetConn* c);
 
 /* 非阻塞 UDP 封装（只搬运数据报） */

@@ -46,7 +46,7 @@ function Show-Usage {
     Write-Host "  debug     -O0 -g, skip unit tests (unless target is test)"
     Write-Host ""
     Write-Host "Test filters (for target=test):"
-    Write-Host "  c_compat, combo, game, lan_scan, async_connect, rematch, timeout, display_monitor"
+    Write-Host "  c_compat, combo, game, lan_scan, async_connect, rematch, timeout, display_monitor, avatar"
     Write-Host ""
     Write-Host "Options:"
     Write-Host "  -j<N> | -j <N>   Parallel jobs (default: processor count)"
@@ -69,7 +69,7 @@ if ($env:JOBS -and ($env:JOBS -match '^\d+$')) {
     if ($envJobs -ge 1) { $Jobs = $envJobs }
 }
 
-$ValidTests = @("c_compat", "combo", "game", "lan_scan", "async_connect", "rematch", "timeout", "display_monitor")
+$ValidTests = @("c_compat", "combo", "game", "lan_scan", "async_connect", "rematch", "timeout", "display_monitor", "avatar")
 
 $i = 0
 while ($i -lt $args.Count) {
@@ -402,7 +402,7 @@ try {
     $CBase = @("-std=c99") + $OptFlags + @("-Wall", "-Wextra")
     $LinkBase = @("-static-libgcc", "-static-libstdc++")
     $NetLibs = @("-lws2_32")
-    $GuiLibs = @("-leasyxw", "-lgdi32", "-lole32", "-lwinmm")
+    $GuiLibs = @("-leasyxw", "-lgdi32", "-lole32", "-lwinmm", "-lcomdlg32")
 
     # Flag signature to invalidate stale objects/binaries on flag changes
     $FlagsSig = "variant=$Variant|cxx=$($CxxBase -join ' ')|c=$($CBase -join ' ')|link=$($LinkBase -join ' ')"
@@ -421,6 +421,7 @@ try {
         "src\server\room.cpp",
         "src\server\game.cpp",
         "src\net\tcp.cpp",
+        "src\net\avatar_codec.cpp",
         "src\rules\combo.cpp",
         "src\rules\deck.cpp",
         "src\bot\simple_bot.cpp"
@@ -430,6 +431,7 @@ try {
         "src\client\client.cpp",
         "src\client\lan_scan.cpp",
         "src\net\tcp.cpp",
+        "src\net\avatar_codec.cpp",
         "src\rules\combo.cpp",
         "src\rules\deck.cpp"
     )
@@ -444,6 +446,7 @@ try {
         "src\gui\display_monitor.cpp",
         "src\gui\sound.cpp",
         "src\gui\settings_store.cpp",
+        "src\gui\avatar_gui.cpp",
         "src\gui\scaffold_menu.cpp",
         "src\gui\scaffold_game.cpp",
         "src\gui\page_menu.cpp",
@@ -674,6 +677,13 @@ try {
                 Sources = @("tests\test_display_monitor.cpp", "src\gui\display_monitor.cpp", "src\gui\settings_store.cpp")
                 Libs = @("-luser32", "-lgdi32")
                 TestLang = "test_gui"
+            },
+            @{
+                Name = "avatar"
+                Type = "exe"
+                Sources = @("tests\test_avatar.cpp", "src\server\room.cpp", "src\server\game.cpp", "src\bot\simple_bot.cpp") + $SharedSrc
+                Libs = $NetLibs
+                TestLang = "cxx"
             }
         )
 

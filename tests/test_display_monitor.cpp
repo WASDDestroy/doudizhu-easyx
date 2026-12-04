@@ -352,6 +352,8 @@ static void test_settings_roundtrip(void)
     s1.ui_scale_pct = 135;
     strncpy(s1.monitor_device, "\\\\.\\DISPLAY2", DDZ_SETTINGS_MONITOR_DEV_CAP - 1);
     s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
+    strncpy(s1.avatar_path, "C:\\avatars\\hero_avatar.bmp", DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
+    s1.avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP - 1] = '\0';
 
     check(settings_store_save_file(&s1, tmp_path) == 1,
           "save settings with monitor preference");
@@ -365,6 +367,8 @@ static void test_settings_roundtrip(void)
           "ui_scale_pct round-trip");
     check(s2.monitor_idx == 1 && strcmp(s2.monitor_device, "\\\\.\\DISPLAY2") == 0,
           "monitor_idx and monitor_device round-trip");
+    check(strcmp(s2.avatar_path, "C:\\avatars\\hero_avatar.bmp") == 0,
+          "avatar_path round-trip");
 
     /* Legacy INI without monitor keys defaults to auto */
     fp = fopen(legacy_path, "wb");
@@ -424,6 +428,11 @@ static void test_settings_roundtrip(void)
     settings_store_sanitize(&s2);
     check(s2.resolution_idx == DISPLAY_RESOLUTION_COUNT - 1,
           "sanitize clamps high resolution_idx to DISPLAY_RESOLUTION_COUNT - 1");
+
+    strncpy(s2.avatar_path, "C:\\avatars\\my.bmp\r\ninjected=1", DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
+    settings_store_sanitize(&s2);
+    check(strcmp(s2.avatar_path, "C:\\avatars\\my.bmp") == 0,
+          "sanitize strips CR/LF from avatar_path");
 
     remove(tmp_path);
     remove(legacy_path);

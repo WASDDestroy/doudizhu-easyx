@@ -5,6 +5,7 @@
 #include "page_game.h"
 #include "sound.h"
 #include "settings_store.h"
+#include "avatar_gui.h"
 #include "widgets/widget_glow.h"
 
 #include <stdio.h>
@@ -132,6 +133,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     ctx.app.win_h = 720;
 
     settings_store_load(&ctx.app.settings);
+    avatar_gui_init();
+    if (ctx.app.settings.avatar_path[0] != '\0') {
+        wchar_t wpath[DDZ_SETTINGS_AVATAR_PATH_CAP];
+        ui_utf8_to_wide(ctx.app.settings.avatar_path, wpath, DDZ_SETTINGS_AVATAR_PATH_CAP);
+        if (!avatar_gui_load_local_file(wpath, NULL, 0)) {
+            ctx.app.settings.avatar_path[0] = '\0';
+        }
+    }
     ui_resolution_get(ctx.app.settings.resolution_idx, &res_w, &res_h);
 
     strncpy(ctx.app.lan.nick, "Player", DDZ_NICK_LEN - 1);
@@ -222,6 +231,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     page_game_stop(&ctx.game, &ctx.app);
     page_menu_cleanup(&ctx.menu);
+    avatar_gui_shutdown();
     settings_store_save(&ctx.app.settings);
     sound_shutdown();
     ui_frame_shutdown();

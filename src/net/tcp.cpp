@@ -11,8 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define IN_BUF_SIZE  4096
-#define OUT_BUF_SIZE 16384
+#define IN_BUF_SIZE      65536
+#define NET_OUT_BUF_INIT 16384
+#define NET_OUT_BUF_MAX  (4 * 1024 * 1024)
 
 struct NetListener {
     SOCKET s;
@@ -21,9 +22,11 @@ struct NetListener {
 struct NetConn {
     SOCKET s;
     char   in[IN_BUF_SIZE];
+    int    in_pos;
     int    in_len;
-    char   out[OUT_BUF_SIZE];
+    char*  out;
     int    out_len;
+    int    out_cap;
     int    dead;
 };
 
@@ -333,20 +336,31 @@ intptr_t net_handle(NetConn* c)
 
 int net_recv_line(NetConn* c, char* buf, int cap)
 {
-    if (!c || c->dead) return -1;
+    if (!c || c->dead || !buf || cap <= 0) return -1;
 
     for (;;) {
-        char* nl = (char*)memchr(c->in, '\n', (size_t)c->in_len);
+        int avail = c->in_len - c->in_pos;
+        char* nl = (avail > 0) ? (char*)memchr(c->in + c->in_pos, '\n', (size_t)avail) : NULL;
         if (nl) {
-            int linelen = (int)(nl - c->in);
+            int linelen = (int)(nl - (c->in + c->in_pos));
             int n = linelen;
-            if (n > 0 && c->in[n - 1] == '\r') --n;
+            if (n > 0 && c->in[c->in_pos + n - 1] == '\r') --n;
             if (n >= cap) return -3;
-            memcpy(buf, c->in, (size_t)n);
+            memcpy(buf, c->in + c->in_pos, (size_t)n);
             buf[n] = '\0';
-            memmove(c->in, c->in + linelen + 1, (size_t)(c->in_len - linelen - 1));
-            c->in_len -= linelen + 1;
+            c->in_pos += linelen + 1;
+            if (c->in_pos >= c->in_len) {
+                c->in_pos = 0;
+                c->in_len = 0;
+            }
             return n;
+        }
+        if (avail >= cap + 2) return -3;   /* 超过单行上限仍无换行 */
+
+        if (c->in_pos > 0 && c->in_len >= IN_BUF_SIZE - 1) {
+            if (avail > 0) memmove(c->in, c->in + c->in_pos, (size_t)avail);
+            c->in_len = avail;
+            c->in_pos = 0;
         }
         if (c->in_len >= IN_BUF_SIZE - 1) return -3;   /* 塞满还没换行 */
 
@@ -388,13 +402,41 @@ int net_has_pending(NetConn* c)
     return (c && !c->dead && c->out_len > 0) ? 1 : 0;
 }
 
+int net_has_input(NetConn* c)
+{
+    return (c && !c->dead && c->in_len > c->in_pos) ? 1 : 0;
+}
+
 int net_send_line(NetConn* c, const char* s)
 {
     int n;
-    if (!c || c->dead) return -1;
+    int need;
+    if (!c || c->dead || !s) return -1;
 
     n = (int)strlen(s);
-    if (c->out_len + n + 1 > OUT_BUF_SIZE) return -1;
+    need = c->out_len + n + 1;
+    if (need > c->out_cap) {
+        int new_cap;
+        char* nb;
+        if (need > NET_OUT_BUF_MAX) {
+            if (net_send_pending(c) < 0) return -1;
+            need = c->out_len + n + 1;
+            if (need > NET_OUT_BUF_MAX) return -1;
+        }
+        new_cap = (c->out_cap > 0) ? c->out_cap : NET_OUT_BUF_INIT;
+        while (new_cap < need) {
+            if (new_cap >= NET_OUT_BUF_MAX / 2) {
+                new_cap = NET_OUT_BUF_MAX;
+                break;
+            }
+            new_cap *= 2;
+        }
+        if (new_cap < need) return -1;
+        nb = (char*)realloc(c->out, (size_t)new_cap);
+        if (!nb) return -1;
+        c->out = nb;
+        c->out_cap = new_cap;
+    }
 
     memcpy(c->out + c->out_len, s, (size_t)n);
     c->out_len += n;
@@ -413,6 +455,10 @@ void net_close(NetConn* c)
     }
     c->s = INVALID_SOCKET;
     c->dead = 1;
+    free(c->out);
+    c->out = NULL;
+    c->out_len = 0;
+    c->out_cap = 0;
     free(c);
 }
 

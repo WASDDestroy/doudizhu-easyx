@@ -99,6 +99,7 @@ typedef struct {
     int          landlord_cards[3];
 
     int          seat_occupied[DDZ_NUM_SEATS];
+    int          seat_avatar_synced[DDZ_NUM_SEATS];
     wchar_t      seat_names[DDZ_NUM_SEATS][DDZ_NICK_LEN];
     int          seat_action[DDZ_NUM_SEATS]; /* 0=none, 1=played, 2=passed, 3=bid */
     int          seat_played[DDZ_NUM_SEATS][DDZ_MAX_HAND];

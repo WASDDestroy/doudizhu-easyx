@@ -1,4 +1,5 @@
 #include "widget_avatar.h"
+#include "../avatar_gui.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +27,7 @@ void widget_avatar_init(WidgetAvatar* a, UiRect rect, int is_self, int avatar_se
     a->rect = rect;
     a->is_self = is_self;
     a->avatar_seed = avatar_seed;
+    a->avatar_slot = -1;
     widget_hover_reset(&a->hover);
     wcsncpy(a->name, L"等待入座", 63);
     a->name[63] = L'\0';
@@ -109,30 +111,38 @@ void widget_avatar_draw(const WidgetAvatar* a)
             py = box.y + (box.h - sz) / 2;
         }
         pic_r = ui_rect_make(px, py, sz, sz);
-        ui_draw_panel_box(&pic_r, pic_fill, pic_bdr, 12);
-
-        if (glow_alpha > 0.001f) {
-            WidgetGlowParams gp;
-            widget_glow_params_init(&gp, glow_alpha);
-            gp.corner_r = ui_dp(6);
-            gp.inclusive_end = 1;
-            gp.radius = glow_rad;
-            gp.match_count = a->is_landlord ? 1 : 2;
-            gp.match_cols[0] = pic_fill;
-            gp.match_cols[1] = pic_bdr;
-            widget_glow_apply_rect(&pic_r, a->hover.hover_x, a->hover.hover_y, &gp);
-        }
-
-        /* Placeholder silhouette / initial */
-        if (a->occupied && a->name[0] != L'\0') {
-            initial[0] = a->name[0];
-            initial[1] = L'\0';
+        if (a->occupied && a->avatar_slot >= 0 &&
+            avatar_gui_draw_slot(a->avatar_slot, &pic_r, 12)) {
+            int r_px = ui_dp(12);
+            setlinecolor(pic_bdr);
+            setlinestyle(PS_SOLID, ui_dp_min1(2));
+            roundrect(pic_r.x, pic_r.y, pic_r.x + pic_r.w, pic_r.y + pic_r.h, r_px, r_px);
         } else {
-            initial[0] = L'?';
-            initial[1] = L'\0';
+            ui_draw_panel_box(&pic_r, pic_fill, pic_bdr, 12);
+
+            if (glow_alpha > 0.001f) {
+                WidgetGlowParams gp;
+                widget_glow_params_init(&gp, glow_alpha);
+                gp.corner_r = ui_dp(6);
+                gp.inclusive_end = 1;
+                gp.radius = glow_rad;
+                gp.match_count = a->is_landlord ? 1 : 2;
+                gp.match_cols[0] = pic_fill;
+                gp.match_cols[1] = pic_bdr;
+                widget_glow_apply_rect(&pic_r, a->hover.hover_x, a->hover.hover_y, &gp);
+            }
+
+            /* Placeholder silhouette / initial */
+            if (a->occupied && a->name[0] != L'\0') {
+                initial[0] = a->name[0];
+                initial[1] = L'\0';
+            } else {
+                initial[0] = L'?';
+                initial[1] = L'\0';
+            }
+            ui_draw_text_rect(&pic_r, initial, UI_COL_TEXT, 22, 1,
+                              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-        ui_draw_text_rect(&pic_r, initial, UI_COL_TEXT, 22, 1,
-                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
     if (a->is_self) {
@@ -156,7 +166,7 @@ void widget_avatar_draw(const WidgetAvatar* a)
                       (a->is_self ? DT_LEFT : DT_CENTER) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     if (a->occupied) {
-        const wchar_t* rtxt = L"占位头像";
+        const wchar_t* rtxt = L"已就座";
         COLORREF rcol = UI_COL_TEXT_MUTED;
         if (a->role_known) {
             rtxt = a->is_landlord ? L"[地主]" : L"[农民]";

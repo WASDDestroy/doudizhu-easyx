@@ -135,6 +135,7 @@ typedef struct {
 | `DDZ_EV_DISCONNECTED` | 断线 | — | — | — | 提示重连/退出 |
 | `DDZ_EV_INFO` | 调试信息 | — | — | — | **忽略即可**，不要依赖 |
 | `DDZ_EV_REMATCH_REQ` | 本局结束后其他玩家发起再来一局申请 | 发起座位 | — | — | `text` = 昵称，显示对应用户“发起再来一局申请”提示 |
+| `DDZ_EV_AVATAR` | 某座位头像已同步或更新 | 该座位 | `1`=自定义位图，`0`=魔数回落默认头像 | — | 调用 `ddz_client_seat_avatar_*` 更新渲染缓存 |
 
 > `DDZ_EV_ERROR` 是**异步**的：`ddz_client_play()` 返回 0 只代表"发出去成功"，服务端可能随后拒绝。所以每个操作后都必须在下一帧检查是否收到 `EV_ERROR`。
 
@@ -189,6 +190,13 @@ int ddz_client_mult(DdzClient* c);
 int ddz_client_count(DdzClient* c, int seat);  /* 某座位剩几张 */
 int ddz_client_hand(DdzClient* c, int* out, int cap); /* 返回我的手牌张数 */
 int ddz_client_connected(DdzClient* c);        /* 1/0 */
+
+/* ---- 头像配置与查询：自动处理分片收发与 BASE64 魔数回落 ---- */
+int ddz_client_set_avatar_b64(DdzClient* c, const char* b64); /* NULL/空串表示使用默认魔数 */
+int ddz_client_set_avatar_bmp(DdzClient* c, const unsigned char* bmp, int bmp_len);
+int ddz_client_seat_has_avatar(DdzClient* c, int seat);       /* 1=有自定义位图，0=默认文本头像 */
+int ddz_client_seat_avatar_b64(DdzClient* c, int seat, char* out, int cap);
+int ddz_client_seat_avatar_bmp(DdzClient* c, int seat, unsigned char* out, int cap);
 ```
 
 ### 4.4 局域网房间扫描（`DdzLanScanner`）

@@ -2,6 +2,7 @@
 #define DDZ_GUI_SETTINGS_STORE_H
 
 #define DDZ_SETTINGS_MONITOR_DEV_CAP 64
+#define DDZ_SETTINGS_AVATAR_PATH_CAP 512
 
 typedef struct {
     int  music_volume;    /* 0..100 */
@@ -14,6 +15,7 @@ typedef struct {
     int  monitor_idx;     /* -1 = auto (follow current window), 0..7 = explicit monitor */
     int  ui_scale_pct;    /* 75..150, step 5 (default 100) */
     char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
+    char avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP];
 } AppSettings;
 
 void settings_store_defaults(AppSettings* s);

@@ -3,6 +3,7 @@
 #include "tcp.h"
 #include "sound.h"
 #include "settings_store.h"
+#include "avatar_gui.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -546,12 +547,14 @@ static void reset_table_state(PageGame* pg)
     memset(pg->landlord_cards, 0, sizeof(pg->landlord_cards));
     for (i = 0; i < DDZ_NUM_SEATS; ++i) {
         pg->seat_occupied[i] = 0;
+        pg->seat_avatar_synced[i] = 0;
         pg->seat_names[i][0] = L'\0';
         pg->seat_action[i] = 0;
         pg->seat_played_n[i] = 0;
         pg->seat_bid_score[i] = 0;
         widget_hover_reset(&pg->pass_hover[i]);
     }
+    avatar_gui_clear_all_seats();
     cancel_all_play_anims(pg);
     cancel_deal_anim(pg);
     pg->pending_deal_anim = 0;
@@ -728,6 +731,9 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     Sleep(30);
 
     app->client = ddz_client_new();
+    if (app->client) {
+        ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
+    }
     if (!app->client ||
         ddz_client_connect(app->client, "127.0.0.1", app->server_port, app->lan.nick) != 0) {
         if (err_buf && err_cap > 0) {
@@ -807,6 +813,8 @@ int page_game_start_join(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
         }
         return 0;
     }
+
+    ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
 
     if (ddz_client_connect_async(app->client, app->lan.host_ip, app->lan.port,
                                  app->lan.nick, DDZ_CONNECT_TIMEOUT_MS) != 0) {
@@ -918,6 +926,7 @@ void page_game_stop(PageGame* pg, AppState* app)
         app->is_hosting_lan = 0;
     }
     if (pg) {
+        int i;
         pg->join_in_progress = 0;
         pg->pause_menu_open = 0;
         pg->quit_confirm_open = 0;
@@ -925,7 +934,11 @@ void page_game_stop(PageGame* pg, AppState* app)
         pg->pending_deal_anim = 0;
         widget_timer_stop(&pg->timer);
         clear_rematch_requests(pg);
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            pg->seat_avatar_synced[i] = 0;
+        }
     }
+    avatar_gui_clear_all_seats();
 }
 
 void page_game_on_return_from_settings(PageGame* pg)
@@ -944,6 +957,12 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_CONNECTED:
         sound_play(SND_TURN);
         refresh_seat_names(pg, app->client);
+        for (i = 0; i < DDZ_NUM_SEATS; ++i) {
+            if (ddz_client_seat_has_avatar(app->client, i)) {
+                avatar_gui_sync_seat_from_client(i, app->client);
+                pg->seat_avatar_synced[i] = 1;
+            }
+        }
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_occupied[e->seat] = 1;
         }
@@ -975,7 +994,9 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
     case DDZ_EV_SEAT_LEAVE:
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
             pg->seat_occupied[e->seat] = 0;
+            pg->seat_avatar_synced[e->seat] = 0;
             pg->seat_names[e->seat][0] = L'\0';
+            avatar_gui_clear_seat(e->seat);
             remove_rematch_request_seat(pg, e->seat);
         }
         cancel_deal_anim(pg);
@@ -1238,6 +1259,13 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
                 }
                 sound_play(SND_TURN);
             }
+        }
+        break;
+
+    case DDZ_EV_AVATAR:
+        if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {
+            avatar_gui_sync_seat_from_client(e->seat, app->client);
+            pg->seat_avatar_synced[e->seat] = 1;
         }
         break;
 
@@ -1778,6 +1806,15 @@ static void fill_avatar_for_seat(WidgetAvatar* av, const PageGame* pg, DdzClient
     av->rematch_req = (pg->round_over && seat >= 0 && seat < DDZ_NUM_SEATS)
                     ? pg->seat_rematch_req[seat] : 0;
     av->avatar_seed = (seat >= 0) ? (seat + 1) : 0;
+    if (av->occupied && seat >= 0 && seat < DDZ_NUM_SEATS) {
+        if (av->is_self && !pg->seat_avatar_synced[seat]) {
+            av->avatar_slot = AVATAR_SLOT_LOCAL;
+        } else {
+            av->avatar_slot = AVATAR_SLOT_SEAT_0 + seat;
+        }
+    } else {
+        av->avatar_slot = -1;
+    }
     if (av->occupied && seat >= 0 && pg->seat_names[seat][0] != L'\0') {
         wcsncpy(av->name, pg->seat_names[seat], 63);
         av->name[63] = L'\0';
