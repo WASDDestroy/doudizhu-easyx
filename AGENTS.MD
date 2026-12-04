@@ -69,52 +69,62 @@ doudizhu-easyx/
 │  ├─ interface_conventions.md  # 对外 C 接口约定与接入骨架
 │  ├─ rule_notes.md             # 规则唯一实现口径与测试边界
 │  └─ server_side_investigation.md
-├─ .vscode/tasks.json           # VSCode 构建任务（统一转发到 build.bat）
-└─ build.bat                    # 唯一构建脚本（输出至 build\）
+├─ .vscode/tasks.json           # VSCode 构建任务（统一转发到 build.bat -> build.ps1）
+├─ build.ps1                    # 并行增量构建脚本（兼容 PowerShell 5.1 / 7，输出至 build\<variant>\）
+└─ build.bat                    # 构建包装入口（纯 ASCII + CRLF，转发至 build.ps1）
 ```
 
-> 说明：当前 `build.bat` 通过 `GUI_EXTRA` 将 `src/server/room.cpp`、`src/server/game.cpp`、`src/bot/simple_bot.cpp` 一并链接进 `ddz_client.exe`，用于支持客户端内「单人模式」和「局域网房主本机开服」；即便同进程启动服务端，游戏对局通信依然通过 `127.0.0.1` TCP 文本协议完成。
+> 说明：当前 `build.ps1` 通过 `$GuiExtra` 将 `src/server/room.cpp`、`src/server/game.cpp`、`src/bot/simple_bot.cpp` 一并链接进 `ddz_client.exe`，用于支持客户端内「单人模式」和「局域网房主本机开服」；即便同进程启动服务端，游戏对局通信依然通过 `127.0.0.1` TCP 文本协议完成。
 
 ---
 
 ## 2. 构建方式
 
-本项目**不使用 CMake 或 make**，统一通过根目录 [`build.bat`](build.bat) 调用 MinGW-W64 工具链直接编译。
+本项目**不使用 CMake 或 make**，统一通过根目录 [`build.ps1`](build.ps1)（由 [`build.bat`](build.bat) 转发调用，兼容 PowerShell 5.1 与 PowerShell 7）驱动 MinGW-W64 工具链执行多核并行与 `.d` 头文件级增量编译。
 
 ### 2.1 环境依赖
 
 - 编译器与资源工具（需在 `PATH` 中）：`g++.exe`、`gcc.exe`、`windres.exe`（MinGW-W64，`-std=c++17` / `-std=c99`）
+- Shell：Windows 自带 PowerShell 5.1（亦兼容 PowerShell 7+ `pwsh`）
 - 系统库：Windows Winsock2（`-lws2_32`）
 - 客户端图形/音频库：EasyX + Windows GDI/多媒体库（`-leasyxw -lgdi32 -lole32 -lwinmm`）
 
 ### 2.2 常用构建命令
 
-在仓库根目录执行：
+在仓库根目录执行（`build.bat` 与 `.\build.ps1` 参数完全一致）：
 
 ```bat
-build.bat            :: 构建全部目标并运行测试（server -> test -> console -> gui）
-build.bat server     :: 仅构建服务端 build\ddz_server.exe（不链接 EasyX）
-build.bat test       :: 编译 tests\c_compat.c (C99) 并编译运行 test_combo.exe 与 test_game.exe
-build.bat clean      :: 删除 build\ 目录
+build.bat                       :: 默认 Release 全量构建（-O2，构建全部目标并运行完整单元测试）
+build.bat all debug             :: Debug 全量构建（-O0 -g，构建全部目标，跳过单元测试）
+build.bat server debug          :: 仅构建服务端 build\debug\ddz_server.exe（跳过单元测试）
+build.bat client debug          :: 仅构建图形客户端 build\debug\ddz_client.exe（跳过单元测试；别名 gui）
+build.bat console debug         :: 仅构建控制台客户端 build\debug\ddz_console.exe（跳过单元测试）
+build.bat client release        :: 构建客户端并执行完整单元测试（任何 target 选 release 均运行完整测试）
+build.bat test [debug|release]  :: 仅构建并运行全部单元测试（可选附加单个测试名如 combo、rematch）
+build.bat clean [debug|release] :: 删除 build\（指定 variant 时仅删除 build\<variant>\）
 ```
 
-VSCode 用户可直接按 `Ctrl+Shift+B` 触发 `.vscode/tasks.json` 中的默认任务 `build: all`。
+VSCode 用户可直接按 `Ctrl+Shift+B` 触发 `.vscode/tasks.json` 中的默认任务 `build: all (release)`，或在任务面板选择 `build: client (debug)`、`build: server (debug)` 等变体任务。
 
-### 2.3 构建产物（位于 `build\`）
+### 2.3 构建产物（位于 `build\<variant>\`，`<variant>` 为 `debug` 或 `release`）
 
 | 产物 | 目标 | 链接参数 / 说明 |
 | --- | --- | --- |
-| `build\ddz_server.exe` | 独立控制台服务端 | `-mconsole -lws2_32`，绝不链接 EasyX |
-| `build\ddz_console.exe` | 纯 C 参考客户端 | `demo\console_client\main.c` 以 `gcc -std=c99` 编译后与客户端/规则/网络/bot 链接 |
-| `build\ddz_client.exe` | EasyX 图形客户端 | `-DUNICODE -D_UNICODE -mwindows`，链接 `build\gui_res.o` 与 `-leasyxw -lgdi32 -lole32 -lwinmm -lws2_32` |
-| `build\c_compat.o` | C 兼容性探针 | `gcc -std=c99 -Wall -c tests\c_compat.c` |
-| `build\test_combo.exe` | 规则层单测 | `tests\test_combo.cpp` + `src\rules\combo.cpp` |
-| `build\test_game.exe` | 状态机单测 | `tests\test_game.cpp` + `game.cpp` + `combo.cpp` + `deck.cpp` + `simple_bot.cpp` |
+| `build\<variant>\ddz_server.exe` | 独立控制台服务端 | `-mconsole -lws2_32`，绝不链接 EasyX |
+| `build\<variant>\ddz_console.exe` | 纯 C 参考客户端 | `demo\console_client\main.c` 以 `gcc -std=c99` 编译后与客户端/规则/网络/bot 链接 |
+| `build\<variant>\ddz_client.exe` | EasyX 图形客户端 | `-DUNICODE -D_UNICODE -mwindows`，链接 `build\<variant>\obj\gui_res.o` 与 `-leasyxw -lgdi32 -lole32 -lwinmm -lws2_32` |
+| `build\<variant>\obj\tests\c_compat.o` | C 兼容性探针 | `gcc -std=c99 -Wall -c tests\c_compat.c` |
+| `build\<variant>\test_combo.exe` | 规则层单测 | `tests\test_combo.cpp` + `src\rules\combo.cpp` |
+| `build\<variant>\test_game.exe` | 状态机单测 | `tests\test_game.cpp` + `game.cpp` + `combo.cpp` + `deck.cpp` + `simple_bot.cpp` |
+| `build\<variant>\test_lan_scan.exe` | 局域网发现单测 | `tests\test_lan_scan.cpp` + `room.cpp` + `game.cpp` + `simple_bot.cpp` + `SHARED_SRC` |
+| `build\<variant>\test_async_connect.exe` | 异步连接单测 | `tests\test_async_connect.cpp` + `room.cpp` + `game.cpp` + `simple_bot.cpp` + `SHARED_SRC` |
+| `build\<variant>\test_rematch.exe` | 再来一局单测 | `tests\test_rematch.cpp` + `room.cpp` + `game.cpp` + `simple_bot.cpp` + `SHARED_SRC` |
+| `build\<variant>\test_display_monitor.exe` | 显示器枚举单测 | `tests\test_display_monitor.cpp` + `display_monitor.cpp` + `settings_store.cpp` + `-luser32` |
 
 ### 2.4 构建注意事项
 
-1. **`build.bat` 必须保持纯 ASCII + CRLF 换行**：`cmd.exe` 解析 UTF-8 中文注释或 LF 行尾会出错。
-2. **显式源文件列表**：`build.bat` 使用显式变量（`SRV_SRC`、`GUI_SRC`、`GUI_EXTRA`、`SHARED_SRC`），新增 `.cpp` 文件时必须同步加入对应列表。
+1. **`build.bat` 与 `build.ps1` 必须保持纯 ASCII + CRLF 换行**：`cmd.exe` 与 PowerShell 5.1 默认按系统 ANSI 代码页解析无 BOM 脚本，包含中文注释会导致乱码或语法报错；且 `build.ps1` 禁止使用仅 PowerShell 7 支持的语法（如 `ForEach-Object -Parallel`、`?:`、`??`、`&&`/`||`）。
+2. **显式源文件列表**：`build.ps1` 使用显式变量（`$SrvSrc`、`$GuiSrc`、`$GuiExtra`、`$SharedSrc`），新增 `.cpp` 文件时必须同步加入对应列表。
 3. **头文件包含顺序**：`<winsock2.h>` 必须在 `<windows.h>` 和 `<easyx.h>` 之前包含，否则触发 `#warning Please include winsock2.h before windows.h`。
 4. **C 兼容性校验**：`g++` 会把 `.c` 当作 C++ 编译，验证对外头文件无 C++ 成分必须使用 `gcc -std=c99 -c`（即 `build.bat test` 中的 `c_compat.c`）。
 

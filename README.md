@@ -12,17 +12,20 @@ EasyX 客户端、局域网里的其他玩家、本机 AI bot 都是它的客户
 
 ## 1. 构建
 
-不需要 CMake，不需要 make，就一个 `build.bat`：
+不需要 CMake，不需要 make，统一通过 `build.bat` / `build.ps1` 进行多核并行与增量编译：
 
 ```bat
-build.bat            :: 全部构建
-build.bat server     :: 只建服务端
-build.bat test       :: 只跑测试
-build.bat clean      :: 清掉 build\
+build.bat                       :: Release 全量构建（-O2，含完整单元测试）
+build.bat all debug             :: Debug 全量构建（-O0 -g，跳过单元测试）
+build.bat server debug          :: 只建 Debug 服务端（跳过单元测试）
+build.bat client debug          :: 只建 Debug 图形客户端（跳过单元测试）
+build.bat console debug         :: 只建 Debug 控制台客户端（跳过单元测试）
+build.bat test                  :: 只跑单元测试（可附加 combo/game 等过滤）
+build.bat clean                 :: 清掉 build\（可附加 debug/release）
 ```
 
-产物在 `build\` 下：`ddz_server.exe`、`ddz_console.exe`、`ddz_client.exe`、`test_combo.exe`、`test_game.exe`。
-VSCode 里 `Ctrl+Shift+B` 走 `build.bat`。
+产物分变体存放在 `build\<variant>\`（`build\debug\` 或 `build\release\`）下：`ddz_server.exe`、`ddz_console.exe`、`ddz_client.exe` 及各 `test_*.exe`。
+VSCode 里 `Ctrl+Shift+B` 默认走 `build: all (release)`。
 
 依赖：MinGW g++（暂时硬编码本机 `C:\mingw64\bin\g++.exe`，14.3.0）+ 系统自带 winsock2。
 
@@ -33,8 +36,8 @@ VSCode 里 `Ctrl+Shift+B` 走 `build.bat`。
 **一个人 + 两个 bot：**
 
 ```bat
-build\ddz_server.exe --bots 6 --verbose
-:: 打开两个 build\ddz_console.exe（或队友的 GUI），各自 JOIN
+build\release\ddz_server.exe --bots 6 --verbose
+:: 打开两个 build\release\ddz_console.exe（或队友的 GUI），各自 JOIN
 ```
 
 GUI 启动后在主菜单选择「单人（本机服务端 + 两个 AI）」或「局域网房间」；连上会自动 READY。
@@ -46,14 +49,14 @@ GUI 启动后在主菜单选择「单人（本机服务端 + 两个 AI）」或�
 **三个 bot 自娱自乐（回归测试用）：**
 
 ```bat
-build\ddz_server.exe --bots 7 --seed 42
+build\release\ddz_server.exe --bots 7 --seed 42
 :: 终端会不停打印 [game] round N over: ...
 ```
 
 **一个假人客户端（用 bot 逻辑自动打一局）：**
 
 ```bat
-build\ddz_console.exe --port 9527 --nick alice --rounds 1
+build\release\ddz_console.exe --port 9527 --nick alice --rounds 1
 ```
 
 **手敲协议**（不需要任何客户端）：

@@ -1,35 +1,115 @@
 {
-    // 统一入口：所有编译都走 build.bat，避免"任务面板里一堆 g++ 参数"被改坏。
-    // 队友只需要 Ctrl+Shift+B（默认走 build: all）或从终端敲 build.bat。
+    // 统一入口：所有编译都走 build.bat -> build.ps1，兼容 PowerShell 5.1 / 7 与 cmd.exe。
+    // 队友只需要 Ctrl+Shift+B（默认 build: all (release)）或从终端运行 build.bat / build.ps1。
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "build: all",
+            "label": "build: all (release)",
             "type": "shell",
             "command": "cmd",
-            "args": ["/c", "build.bat"],
+            "args": ["/c", "build.bat", "all", "release"],
             "options": { "cwd": "${workspaceFolder}" },
             "group": { "kind": "build", "isDefault": true },
             "problemMatcher": ["$gcc"],
             "presentation": { "reveal": "always", "panel": "shared" }
         },
         {
-            "label": "build: server",
+            "label": "build: all (debug)",
             "type": "shell",
             "command": "cmd",
-            "args": ["/c", "build.bat", "server"],
+            "args": ["/c", "build.bat", "all", "debug"],
             "options": { "cwd": "${workspaceFolder}" },
             "group": "build",
             "problemMatcher": ["$gcc"],
             "presentation": { "reveal": "always", "panel": "shared" }
         },
         {
-            "label": "run: server",
+            "label": "build: client (debug)",
             "type": "shell",
-            "command": "${workspaceFolder}\\build\\ddz_server.exe",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "client", "debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: client (release)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "client", "release"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: server (debug)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "server", "debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: server (release)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "server", "release"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: console (debug)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "console", "debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: test (release)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "test", "release"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "test",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "build: test (debug)",
+            "type": "shell",
+            "command": "cmd",
+            "args": ["/c", "build.bat", "test", "debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "test",
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "shared" }
+        },
+        {
+            "label": "run: server (debug)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\build\\debug\\ddz_server.exe",
             "args": ["--port", "9527", "--verbose"],
             "options": { "cwd": "${workspaceFolder}" },
-            "dependsOn": ["build: server"],
+            "dependsOn": ["build: server (debug)"],
+            "group": "test",
+            "presentation": { "reveal": "always", "panel": "dedicated" }
+        },
+        {
+            "label": "run: server (release)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\build\\release\\ddz_server.exe",
+            "args": ["--port", "9527", "--verbose"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "dependsOn": ["build: server (release)"],
             "group": "test",
             "presentation": { "reveal": "always", "panel": "dedicated" }
         },
