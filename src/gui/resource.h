@@ -13,7 +13,9 @@
 #define IDW_SND_ERROR   110
 #define IDW_SND_BGM     111
 #define IDW_SND_BOMB    112
-#define IDW_SND_ROCKET  113
+#define IDW_SND_ROCKET   113
 #define IDW_SND_LANDLORD 114
+#define IDW_SND_PAUSE    115
+#define IDW_SND_RESUME   116
 
 #endif

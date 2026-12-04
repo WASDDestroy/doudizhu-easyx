@@ -28,6 +28,8 @@ typedef enum {
     SND_BOMB,
     SND_ROCKET,
     SND_LANDLORD,
+    SND_PAUSE,
+    SND_RESUME,
     SND_COUNT
 } SoundId;
 

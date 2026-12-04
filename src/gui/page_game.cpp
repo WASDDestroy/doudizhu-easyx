@@ -1165,14 +1165,16 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
     if (!pg || !app || !msg) return GAME_ACT_NONE;
 
     if (msg->message == WM_KEYDOWN && msg->vkcode == VK_ESCAPE) {
-        sound_play(SND_CLICK);
         if (pg->quit_confirm_open) {
+            sound_play(SND_CLICK);
             pg->quit_confirm_open = 0;
             reset_pause_button_states(pg);
         } else if (pg->pause_menu_open) {
+            sound_play(SND_RESUME);
             pg->pause_menu_open = 0;
             reset_pause_button_states(pg);
         } else {
+            sound_play(SND_PAUSE);
             open_pause_menu(pg);
         }
         return GAME_ACT_NONE;
@@ -1196,7 +1198,7 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         }
 
         if (widget_button_handle(&pg->btn_pause_resume, msg)) {
-            sound_play(SND_CLICK);
+            sound_play(SND_RESUME);
             pg->pause_menu_open = 0;
             reset_pause_button_states(pg);
         } else if (widget_button_handle(&pg->btn_pause_settings, msg)) {
@@ -1217,7 +1219,7 @@ GameAction page_game_handle(PageGame* pg, AppState* app, const ExMessage* msg)
         return GAME_ACT_NONE;
     }
     if (widget_button_handle(&pg->btn_pause, msg)) {
-        sound_play(SND_CLICK);
+        sound_play(SND_PAUSE);
         open_pause_menu(pg);
         return GAME_ACT_NONE;
     }
