@@ -539,32 +539,51 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
                  wip[0] ? wip : L"127.0.0.1", app->lan.port);
         ui_draw_text_rect(&hi, wbuf, UI_COL_TEXT_MUTED, 14, 0, DT_LEFT | DT_TOP);
 
-        ui_draw_panel_box(&pm->host_res_dir_rect, RGB(22, 30, 44), UI_COL_BORDER, 8);
         {
+            int res_dir_inactive = (app->settings.res_dir[0] != '\0' &&
+                                    app->settings.res_policy == DDZ_RES_POLICY_NONE) ? 1 : 0;
             int pad8 = ui_dp(8);
+            int tall_box = (pm->host_res_dir_rect.h >= ui_dp(64)) ? 1 : 0;
             UiRect dr_lbl = ui_rect_make(pm->host_res_dir_rect.x + pad8,
                                          pm->host_res_dir_rect.y + ui_dp(4),
                                          pm->host_res_dir_rect.w - pad8 * 2,
                                          ui_dp(18));
+            int val_h = (res_dir_inactive && tall_box)
+                      ? ui_dp(18)
+                      : (pm->host_res_dir_rect.h - ui_dp(26));
             UiRect dr_val = ui_rect_make(pm->host_res_dir_rect.x + pad8,
                                          pm->host_res_dir_rect.y + ui_dp(22),
                                          pm->host_res_dir_rect.w - pad8 * 2,
-                                         pm->host_res_dir_rect.h - ui_dp(26));
+                                         val_h);
             wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
             const wchar_t* disp = L"未选择 (使用内置默认资源)";
             COLORREF val_col = UI_COL_TEXT_MUTED;
+
+            ui_draw_panel_box(&pm->host_res_dir_rect, RGB(22, 30, 44),
+                              res_dir_inactive ? UI_COL_WARN : UI_COL_BORDER, 8);
             wdir[0] = L'\0';
             if (app->settings.res_dir[0] != '\0') {
                 ui_utf8_to_wide(app->settings.res_dir, wdir, DDZ_SETTINGS_RES_DIR_CAP);
                 if (wdir[0] != L'\0') {
                     disp = wdir;
-                    val_col = UI_COL_TEXT;
+                    val_col = res_dir_inactive ? UI_COL_TEXT_MUTED : UI_COL_TEXT;
                 }
             }
-            ui_draw_text_rect(&dr_lbl, L"房间主题资源目录:", UI_COL_ACCENT, 12, 1,
-                              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            ui_draw_text_rect(&dr_lbl,
+                              res_dir_inactive ? L"房间主题资源目录 (未生效: 无需下载):" : L"房间主题资源目录:",
+                              res_dir_inactive ? UI_COL_WARN : UI_COL_ACCENT, 12, 1,
+                              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             ui_draw_text_rect(&dr_val, disp, val_col, 12, 0,
                               DT_LEFT | DT_TOP | DT_PATH_ELLIPSIS | DT_SINGLELINE);
+            if (res_dir_inactive && tall_box) {
+                UiRect dr_hint = ui_rect_make(pm->host_res_dir_rect.x + pad8,
+                                              pm->host_res_dir_rect.y + ui_dp(42),
+                                              pm->host_res_dir_rect.w - pad8 * 2,
+                                              pm->host_res_dir_rect.h - ui_dp(46));
+                ui_draw_text_rect(&dr_hint,
+                                  L"当前策略为「无需下载」，请切换为「可选下载」或「强制下载」以启用资源包",
+                                  UI_COL_WARN, 12, 0, DT_LEFT | DT_TOP | DT_WORDBREAK);
+            }
         }
     }
 
@@ -614,6 +633,12 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     } else if (pm->lan_error[0] != L'\0') {
         ui_draw_text_rect(&err_r, pm->lan_error, UI_COL_DANGER, 16, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    } else if (app->settings.res_dir[0] != '\0' &&
+               app->settings.res_policy == DDZ_RES_POLICY_NONE) {
+        ui_draw_text_rect(&err_r,
+                          L"注意: 已选择资源目录但资源策略为「无需下载」，开房后不会加载或分发该资源包。",
+                          UI_COL_WARN, 14, 1,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     } else {
         ui_draw_text_rect(&err_r,
                           L"提示: 若局域网队友连不上，请检查 Windows 防火墙放行或确认同一局域网网段。",
@@ -766,6 +791,7 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         app->settings.res_policy = (app->settings.res_policy + 1) % 3;
         settings_store_save(&app->settings);
         refresh_lan_labels(pm, app);
+        page_menu_set_error(pm, L"");
         return;
     }
     if (widget_button_handle(&pm->btn_res_dir_pick, msg)) {

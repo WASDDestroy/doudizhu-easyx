@@ -1937,6 +1937,9 @@ int ddz_server_run(DdzServer* s)
                s->cfg.res_dir, tcount, (unsigned long long)tbytes);
     }
     printf("\n");
+    if (s->cfg.res_dir[0] != '\0' && s->res_policy == DDZ_RES_POLICY_NONE) {
+        printf("  [res] warning: res_dir is set, but res_policy=NONE disables theme distribution\n");
+    }
     printf("  clients on this LAN connect to %s:%d\n", ip, s->cfg.port);
     printf("  waiting for players... (Ctrl+C to stop)\n");
     fflush(stdout);

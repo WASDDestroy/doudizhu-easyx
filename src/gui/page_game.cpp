@@ -1036,6 +1036,11 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     net_shutdown();
 
     widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
+    if (app->is_hosting_lan &&
+        app->settings.res_dir[0] != '\0' &&
+        app->settings.res_policy == DDZ_RES_POLICY_NONE) {
+        show_toast(pg, L"资源策略为「无需下载」，未启用资源包");
+    }
     return 1;
 }
 
