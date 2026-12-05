@@ -7,6 +7,7 @@
 #include "widgets/widget_checkbox.h"
 #include "widgets/widget_dropdown.h"
 #include "widgets/widget_button.h"
+#include "widgets/widget_pack_list.h"
 
 typedef enum {
     SETTINGS_ACT_NONE      = 0,
@@ -29,10 +30,14 @@ typedef struct {
     WidgetSlider       sld_ui_scale;
     WidgetButton       btn_avatar_pick;
     WidgetButton       btn_avatar_clear;
+    WidgetButton       btn_res_packs;
     WidgetTextView     tv_res_cache;
     WidgetButton       btn_res_cache_clear;
     WidgetButton       btn_back_menu;
     WidgetButton       btn_back_game;
+    WidgetButton       btn_packs_back_preview;
+    WidgetPackList     pack_list;
+    int                right_mode; /* 0 = preview, 1 = resource pack manager */
     PageId             return_page;
     DisplayMonitorList monitors;
     DWORD              last_sfx_preview_ms;

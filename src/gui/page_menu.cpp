@@ -49,9 +49,18 @@ static void refresh_lan_labels(PageMenu* pm, const AppState* app)
     wchar_t wbuf[64];
     swprintf(wbuf, 64, L"补位机器人: %d 个", app->lan.host_bot_count);
     widget_button_set_label(&pm->btn_bot_cycle, wbuf);
-    swprintf(wbuf, 64, L"资源策略: %ls", res_gui_policy_label_zh(app->settings.res_policy));
+
+    pm->chk_lan_use_packs.checked = app->settings.lan_use_res_packs ? 1 : 0;
+    pm->has_loaded_packs = (app->settings.res_pack_count > 0) ? 1 : 0;
+
+    if (!pm->chk_lan_use_packs.checked) {
+        wcscpy(wbuf, L"分发策略: 未启用资源包");
+    } else if (!pm->has_loaded_packs) {
+        wcscpy(wbuf, L"分发策略: 未加载资源包");
+    } else {
+        swprintf(wbuf, 64, L"分发策略: %ls", res_gui_policy_label_zh(app->settings.res_policy));
+    }
     widget_button_set_label(&pm->btn_res_policy, wbuf);
-    pm->has_res_dir = (app->settings.res_dir[0] != '\0') ? 1 : 0;
 }
 
 static void sync_join_controls(PageMenu* pm)
@@ -66,9 +75,8 @@ static void sync_join_controls(PageMenu* pm)
     pm->btn_clear_avatar.enabled = (!lock && avatar_gui_has_local_custom()) ? 1 : 0;
     pm->btn_bot_cycle.enabled = !lock;
     pm->btn_host_port.enabled = !lock;
-    pm->btn_res_policy.enabled = !lock;
-    pm->btn_res_dir_pick.enabled = !lock;
-    pm->btn_res_dir_clear.enabled = (!lock && pm->has_res_dir) ? 1 : 0;
+    pm->chk_lan_use_packs.enabled = !lock;
+    pm->btn_res_policy.enabled = (!lock && pm->chk_lan_use_packs.checked && pm->has_loaded_packs) ? 1 : 0;
     pm->btn_host_start.enabled = !lock;
     pm->btn_join_ip.enabled = !lock;
     pm->btn_join_port.enabled = !lock;
@@ -146,16 +154,17 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
         int gap8 = ui_dp(8);
         int half_w = (inner_w - gap8) / 2;
         int hbtn_h = ui_dp(compact ? 34 : 36);
+        int chk_h = ui_dp(compact ? 28 : 30);
         int y_row1 = card_top + ui_dp(compact ? 78 : 96);
         int y_row2 = y_row1 + hbtn_h + gap8;
-        int y_row3 = y_row2 + hbtn_h + gap8;
-        int y_dir  = y_row3 + hbtn_h + gap8;
-        int dir_h  = (card_top + card_h - start_off - ui_dp(8)) - y_dir;
-        int pick_w = (inner_w - gap8) * 66 / 100;
+        int y_row3 = y_row2 + chk_h + gap8;
+        int y_info = y_row3 + hbtn_h + gap8;
+        int info_h = (card_top + card_h - start_off - ui_dp(8)) - y_info;
+        int use_checked = pm->chk_lan_use_packs.checked ? 1 : 0;
         wchar_t bot_lbl[64];
         wchar_t pol_lbl[64];
 
-        if (dir_h < ui_dp(28)) dir_h = ui_dp(28);
+        if (info_h < ui_dp(28)) info_h = ui_dp(28);
         wcsncpy(bot_lbl, pm->btn_bot_cycle.label, 63);
         bot_lbl[63] = L'\0';
         wcsncpy(pol_lbl, pm->btn_res_policy.label, 63);
@@ -168,17 +177,13 @@ static void layout_lan_right_panel(PageMenu* pm, const UiRect* r)
                            ui_rect_make(lx + pad18 + half_w + gap8, y_row1,
                                         inner_w - half_w - gap8, hbtn_h),
                            L"修改监听端口", 0);
+        widget_checkbox_init(&pm->chk_lan_use_packs,
+                             ui_rect_make(lx + pad18, y_row2, inner_w, chk_h),
+                             L"使用已加载资源包", use_checked);
         widget_button_init(&pm->btn_res_policy,
-                           ui_rect_make(lx + pad18, y_row2, inner_w, hbtn_h),
-                           pol_lbl[0] ? pol_lbl : L"资源策略: 无需下载", 0);
-        widget_button_init(&pm->btn_res_dir_pick,
-                           ui_rect_make(lx + pad18, y_row3, pick_w, hbtn_h),
-                           L"选择资源目录", 0);
-        widget_button_init(&pm->btn_res_dir_clear,
-                           ui_rect_make(lx + pad18 + pick_w + gap8, y_row3,
-                                        inner_w - pick_w - gap8, hbtn_h),
-                           L"清除目录", 0);
-        pm->host_res_dir_rect = ui_rect_make(lx + pad18, y_dir, inner_w, dir_h);
+                           ui_rect_make(lx + pad18, y_row3, inner_w, hbtn_h),
+                           pol_lbl[0] ? pol_lbl : L"分发策略: 未启用资源包", 0);
+        pm->host_res_info_rect = ui_rect_make(lx + pad18, y_info, inner_w, info_h);
         widget_button_init(&pm->btn_host_start,
                            ui_rect_make(lx + pad18, card_top + card_h - start_off,
                                         inner_w, start_h),
@@ -540,50 +545,64 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
         ui_draw_text_rect(&hi, wbuf, UI_COL_TEXT_MUTED, 14, 0, DT_LEFT | DT_TOP);
 
         {
-            int res_dir_inactive = (app->settings.res_dir[0] != '\0' &&
-                                    app->settings.res_policy == DDZ_RES_POLICY_NONE) ? 1 : 0;
             int pad8 = ui_dp(8);
-            int tall_box = (pm->host_res_dir_rect.h >= ui_dp(64)) ? 1 : 0;
-            UiRect dr_lbl = ui_rect_make(pm->host_res_dir_rect.x + pad8,
-                                         pm->host_res_dir_rect.y + ui_dp(4),
-                                         pm->host_res_dir_rect.w - pad8 * 2,
+            int tall_box = (pm->host_res_info_rect.h >= ui_dp(52)) ? 1 : 0;
+            UiRect ir_lbl = ui_rect_make(pm->host_res_info_rect.x + pad8,
+                                         pm->host_res_info_rect.y + ui_dp(4),
+                                         pm->host_res_info_rect.w - pad8 * 2,
                                          ui_dp(18));
-            int val_h = (res_dir_inactive && tall_box)
-                      ? ui_dp(18)
-                      : (pm->host_res_dir_rect.h - ui_dp(26));
-            UiRect dr_val = ui_rect_make(pm->host_res_dir_rect.x + pad8,
-                                         pm->host_res_dir_rect.y + ui_dp(22),
-                                         pm->host_res_dir_rect.w - pad8 * 2,
-                                         val_h);
-            wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
-            const wchar_t* disp = L"未选择 (使用内置默认资源)";
+            UiRect ir_val = ui_rect_make(pm->host_res_info_rect.x + pad8,
+                                         pm->host_res_info_rect.y + ui_dp(22),
+                                         pm->host_res_info_rect.w - pad8 * 2,
+                                         pm->host_res_info_rect.h - ui_dp(26));
+            wchar_t info_buf[192];
+            COLORREF bdr_col = UI_COL_BORDER;
+            COLORREF lbl_col = UI_COL_ACCENT;
             COLORREF val_col = UI_COL_TEXT_MUTED;
 
-            ui_draw_panel_box(&pm->host_res_dir_rect, RGB(22, 30, 44),
-                              res_dir_inactive ? UI_COL_WARN : UI_COL_BORDER, 8);
-            wdir[0] = L'\0';
-            if (app->settings.res_dir[0] != '\0') {
-                ui_utf8_to_wide(app->settings.res_dir, wdir, DDZ_SETTINGS_RES_DIR_CAP);
-                if (wdir[0] != L'\0') {
-                    disp = wdir;
-                    val_col = res_dir_inactive ? UI_COL_TEXT_MUTED : UI_COL_TEXT;
+            if (app->settings.lan_use_res_packs && app->settings.res_pack_count > 0) {
+                wchar_t wfull[DDZ_SETTINGS_RES_DIR_CAP];
+                const wchar_t* top_name;
+                int k;
+                ui_utf8_to_wide(app->settings.res_packs[0], wfull, DDZ_SETTINGS_RES_DIR_CAP);
+                top_name = wfull;
+                for (k = 0; wfull[k] != L'\0'; ++k) {
+                    if ((wfull[k] == L'\\' || wfull[k] == L'/') && wfull[k + 1] != L'\0') {
+                        top_name = &wfull[k + 1];
+                    }
+                }
+                if (tall_box) {
+                    swprintf(info_buf, 192,
+                             L"已加载 %d 个资源包 (优先: %ls)\n开房将按优先级分发，加入他人房间用作视听回落",
+                             app->settings.res_pack_count,
+                             top_name[0] ? top_name : L"-");
+                } else {
+                    swprintf(info_buf, 192, L"已加载 %d 个资源包 (优先: %ls)",
+                             app->settings.res_pack_count,
+                             top_name[0] ? top_name : L"-");
+                }
+                val_col = UI_COL_TEXT;
+            } else if (app->settings.lan_use_res_packs) {
+                bdr_col = UI_COL_WARN;
+                lbl_col = UI_COL_WARN;
+                val_col = UI_COL_WARN;
+                wcscpy(info_buf, L"尚未加载资源包，请前往「设置 -> 资源包管理」添加");
+            } else {
+                if (app->settings.res_pack_count > 0) {
+                    swprintf(info_buf, 192,
+                             L"未勾选使用（已存 %d 个资源包；本次联机按标准模式运行）",
+                             app->settings.res_pack_count);
+                } else {
+                    wcscpy(info_buf, L"未启用资源包（如需加载与排序，请前往「设置」）");
                 }
             }
-            ui_draw_text_rect(&dr_lbl,
-                              res_dir_inactive ? L"房间主题资源目录 (未生效: 无需下载):" : L"房间主题资源目录:",
-                              res_dir_inactive ? UI_COL_WARN : UI_COL_ACCENT, 12, 1,
+
+            ui_draw_panel_box(&pm->host_res_info_rect, RGB(22, 30, 44), bdr_col, 8);
+            ui_draw_text_rect(&ir_lbl, L"联机资源包状态 (可在「设置」中管理):",
+                              lbl_col, 12, 1,
                               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            ui_draw_text_rect(&dr_val, disp, val_col, 12, 0,
-                              DT_LEFT | DT_TOP | DT_PATH_ELLIPSIS | DT_SINGLELINE);
-            if (res_dir_inactive && tall_box) {
-                UiRect dr_hint = ui_rect_make(pm->host_res_dir_rect.x + pad8,
-                                              pm->host_res_dir_rect.y + ui_dp(42),
-                                              pm->host_res_dir_rect.w - pad8 * 2,
-                                              pm->host_res_dir_rect.h - ui_dp(46));
-                ui_draw_text_rect(&dr_hint,
-                                  L"当前策略为「无需下载」，请切换为「可选下载」或「强制下载」以启用资源包",
-                                  UI_COL_WARN, 12, 0, DT_LEFT | DT_TOP | DT_WORDBREAK);
-            }
+            ui_draw_text_rect(&ir_val, info_buf, val_col, 12, 0,
+                              DT_LEFT | DT_TOP | DT_WORDBREAK);
         }
     }
 
@@ -610,9 +629,8 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     widget_button_draw(&pm->btn_clear_avatar);
     widget_button_draw(&pm->btn_bot_cycle);
     widget_button_draw(&pm->btn_host_port);
+    widget_checkbox_draw(&pm->chk_lan_use_packs);
     widget_button_draw(&pm->btn_res_policy);
-    widget_button_draw(&pm->btn_res_dir_pick);
-    widget_button_draw(&pm->btn_res_dir_clear);
     widget_button_draw(&pm->btn_host_start);
     widget_button_draw(&pm->btn_join_ip);
     widget_button_draw(&pm->btn_join_port);
@@ -633,12 +651,6 @@ static void draw_lan_right_panel(const UiRect* r, PageMenu* pm, const AppState* 
     } else if (pm->lan_error[0] != L'\0') {
         ui_draw_text_rect(&err_r, pm->lan_error, UI_COL_DANGER, 16, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    } else if (app->settings.res_dir[0] != '\0' &&
-               app->settings.res_policy == DDZ_RES_POLICY_NONE) {
-        ui_draw_text_rect(&err_r,
-                          L"注意: 已选择资源目录但资源策略为「无需下载」，开房后不会加载或分发该资源包。",
-                          UI_COL_WARN, 14, 1,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     } else {
         ui_draw_text_rect(&err_r,
                           L"提示: 若局域网队友连不上，请检查 Windows 防火墙放行或确认同一局域网网段。",
@@ -786,32 +798,22 @@ static void menu_right_event(const UiRect* r, const ExMessage* msg, void* user)
         edit_port_with_inputbox(&app->lan.port);
         return;
     }
-    if (widget_button_handle(&pm->btn_res_policy, msg)) {
+    if (widget_checkbox_handle(&pm->chk_lan_use_packs, msg)) {
         sound_play(SND_CLICK);
-        app->settings.res_policy = (app->settings.res_policy + 1) % 3;
-        settings_store_save(&app->settings);
-        refresh_lan_labels(pm, app);
-        page_menu_set_error(pm, L"");
-        return;
-    }
-    if (widget_button_handle(&pm->btn_res_dir_pick, msg)) {
-        wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
-        sound_play(SND_CLICK);
-        if (res_gui_pick_dir_dialog(L"选择房间主题资源目录", wdir, DDZ_SETTINGS_RES_DIR_CAP)) {
-            ui_wide_to_utf8(wdir, app->settings.res_dir, DDZ_SETTINGS_RES_DIR_CAP);
-            settings_store_save(&app->settings);
-            refresh_lan_labels(pm, app);
-            sync_join_controls(pm);
-            page_menu_set_error(pm, L"");
-        }
-        return;
-    }
-    if (widget_button_handle(&pm->btn_res_dir_clear, msg)) {
-        sound_play(SND_CLICK);
-        app->settings.res_dir[0] = '\0';
+        app->settings.lan_use_res_packs = pm->chk_lan_use_packs.checked ? 1 : 0;
         settings_store_save(&app->settings);
         refresh_lan_labels(pm, app);
         sync_join_controls(pm);
+        page_menu_set_error(pm, L"");
+        return;
+    }
+    if (widget_button_handle(&pm->btn_res_policy, msg)) {
+        sound_play(SND_CLICK);
+        app->settings.res_policy = (app->settings.res_policy == DDZ_RES_POLICY_REQUIRED)
+                                 ? DDZ_RES_POLICY_OPTIONAL
+                                 : DDZ_RES_POLICY_REQUIRED;
+        settings_store_save(&app->settings);
+        refresh_lan_labels(pm, app);
         page_menu_set_error(pm, L"");
         return;
     }
@@ -940,6 +942,14 @@ void page_menu_init(PageMenu* pm, AppState* app)
     page_menu_layout(pm, app->win_w, app->win_h);
 }
 
+void page_menu_sync(PageMenu* pm, const AppState* app)
+{
+    if (!pm || !app) return;
+    refresh_nick_label(pm, app);
+    refresh_lan_labels(pm, app);
+    sync_join_controls(pm);
+}
+
 void page_menu_layout(PageMenu* pm, int win_w, int win_h)
 {
     if (!pm) return;
@@ -1063,7 +1073,7 @@ MenuAction page_menu_handle(PageMenu* pm, AppState* app, const ExMessage* msg)
             }
             pm->show_lan_panel = !pm->show_lan_panel;
             if (pm->show_lan_panel) {
-                sync_join_controls(pm);
+                page_menu_sync(pm, app);
             } else {
                 page_menu_stop_scan(pm);
             }

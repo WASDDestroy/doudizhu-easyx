@@ -1,4 +1,5 @@
 #include "scaffold_menu.h"
+#include "widgets/widget_pack_list.h"
 
 #include <string.h>
 #include <wchar.h>
@@ -22,20 +23,22 @@ static void set_item_rect(MenuScaffoldItem* it, UiRect r)
     case WIDGET_BUTTON:   ((WidgetButton*)it->ptr)->rect = r; break;
     case WIDGET_SLIDER:   ((WidgetSlider*)it->ptr)->rect = r; break;
     case WIDGET_CHECKBOX: ((WidgetCheckbox*)it->ptr)->rect = r; break;
-    case WIDGET_TEXTVIEW: ((WidgetTextView*)it->ptr)->rect = r; break;
-    case WIDGET_DROPDOWN: ((WidgetDropdown*)it->ptr)->rect = r; break;
+    case WIDGET_TEXTVIEW:  ((WidgetTextView*)it->ptr)->rect = r; break;
+    case WIDGET_DROPDOWN:  ((WidgetDropdown*)it->ptr)->rect = r; break;
+    case WIDGET_PACK_LIST: widget_pack_list_layout((WidgetPackList*)it->ptr, r); break;
     }
 }
 
 static UiRect get_item_rect(const MenuScaffoldItem* it)
 {
     switch (it->kind) {
-    case WIDGET_BUTTON:   return ((const WidgetButton*)it->ptr)->rect;
-    case WIDGET_SLIDER:   return ((const WidgetSlider*)it->ptr)->rect;
-    case WIDGET_CHECKBOX: return ((const WidgetCheckbox*)it->ptr)->rect;
-    case WIDGET_TEXTVIEW: return ((const WidgetTextView*)it->ptr)->rect;
-    case WIDGET_DROPDOWN: return ((const WidgetDropdown*)it->ptr)->rect;
-    default:              return ui_rect_make(0, 0, 0, 0);
+    case WIDGET_BUTTON:    return ((const WidgetButton*)it->ptr)->rect;
+    case WIDGET_SLIDER:    return ((const WidgetSlider*)it->ptr)->rect;
+    case WIDGET_CHECKBOX:  return ((const WidgetCheckbox*)it->ptr)->rect;
+    case WIDGET_TEXTVIEW:  return ((const WidgetTextView*)it->ptr)->rect;
+    case WIDGET_DROPDOWN:  return ((const WidgetDropdown*)it->ptr)->rect;
+    case WIDGET_PACK_LIST: return ((const WidgetPackList*)it->ptr)->rect;
+    default:               return ui_rect_make(0, 0, 0, 0);
     }
 }
 
@@ -290,6 +293,7 @@ int menu_scaffold_handle(MenuScaffold* sc, const ExMessage* msg, int* out_id)
                 break;
             }
             case WIDGET_TEXTVIEW:
+            case WIDGET_PACK_LIST:
                 break;
             }
         }
@@ -368,8 +372,9 @@ void menu_scaffold_draw(const MenuScaffold* sc)
             case WIDGET_BUTTON:   widget_button_draw((const WidgetButton*)it->ptr); break;
             case WIDGET_SLIDER:   widget_slider_draw((const WidgetSlider*)it->ptr); break;
             case WIDGET_CHECKBOX: widget_checkbox_draw((const WidgetCheckbox*)it->ptr); break;
-            case WIDGET_TEXTVIEW: widget_textview_draw((const WidgetTextView*)it->ptr); break;
-            case WIDGET_DROPDOWN: widget_dropdown_draw_base((const WidgetDropdown*)it->ptr); break;
+            case WIDGET_TEXTVIEW:  widget_textview_draw((const WidgetTextView*)it->ptr); break;
+            case WIDGET_DROPDOWN:  widget_dropdown_draw_base((const WidgetDropdown*)it->ptr); break;
+            case WIDGET_PACK_LIST: widget_pack_list_draw((const WidgetPackList*)it->ptr); break;
             }
         }
 

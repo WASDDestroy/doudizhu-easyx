@@ -5,6 +5,7 @@
 #define DDZ_SETTINGS_AVATAR_PATH_CAP 512
 #define DDZ_SETTINGS_USER_ID_CAP     32
 #define DDZ_SETTINGS_RES_DIR_CAP     512
+#define DDZ_SETTINGS_MAX_RES_PACKS   16
 
 typedef struct {
     int  music_volume;    /* 0..100 */
@@ -20,8 +21,10 @@ typedef struct {
     char monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP];
     char avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP];
     char user_id[DDZ_SETTINGS_USER_ID_CAP];
-    char res_dir[DDZ_SETTINGS_RES_DIR_CAP];
-    int  res_policy;      /* 0=NONE, 1=OPTIONAL, 2=REQUIRED */
+    char res_packs[DDZ_SETTINGS_MAX_RES_PACKS][DDZ_SETTINGS_RES_DIR_CAP];
+    int  res_pack_count;     /* 0..DDZ_SETTINGS_MAX_RES_PACKS (0 = highest priority) */
+    int  lan_use_res_packs;  /* 0 or 1: multiplayer "使用已加载资源包" */
+    int  res_policy;         /* 1=OPTIONAL, 2=REQUIRED (when hosting LAN with packs enabled) */
 } AppSettings;
 
 void settings_store_defaults(AppSettings* s);

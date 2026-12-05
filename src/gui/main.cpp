@@ -92,6 +92,7 @@ static void handle_message(GuiContext* ctx, const ExMessage* msg)
     case PAGE_SETTINGS: {
         SettingsAction act = page_settings_handle(&ctx->settings, &ctx->app, msg);
         if (act == SETTINGS_ACT_BACK) {
+            page_menu_sync(&ctx->menu, &ctx->app);
             relayout_all_pages(ctx);
             ctx->app.current_page = PAGE_MENU;
         } else if (act == SETTINGS_ACT_BACK_GAME) {
@@ -178,6 +179,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                          ctx.app.settings.muted);
     widget_anim_set_enabled(ctx.app.settings.anim_enabled);
     sound_init();
+    res_gui_apply_local_packs(&ctx.app.settings);
 
     page_menu_init(&ctx.menu, &ctx.app);
     page_settings_init(&ctx.settings, &ctx.app);
@@ -217,7 +219,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                 JoinPollResult jr = page_game_poll_join(&ctx.game, &ctx.app, err, 128);
                 if (jr == JOIN_POLL_SUCCESS) {
                     if (!ctx.game.res_applied) {
-                        res_gui_apply_from_client(ctx.app.client);
+                        int allow_fallback = (!ctx.app.is_hosting_lan &&
+                                              ctx.app.local_server == NULL &&
+                                              ctx.app.settings.lan_use_res_packs) ? 1 : 0;
+                        res_gui_apply_session(ctx.app.client, &ctx.app.settings, allow_fallback);
                         ctx.game.res_applied = 1;
                     }
                     page_menu_set_joining(&ctx.menu, 0, 0);

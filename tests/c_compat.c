@@ -62,6 +62,8 @@ int ddz_c_compat_probe(void)
     cfg.play_timeout_ms = 0;
     cfg.res_policy = (int)pol;
     cfg.res_dir[0] = '\0';
+    cfg.res_dir_count = 0;
+    cfg.res_dirs[0][0] = '\0';
 
     r.port = DDZ_DEFAULT_PORT;
     r.occupied = 0;
@@ -120,7 +122,7 @@ int ddz_c_compat_probe(void)
            DDZ_USER_ID_LEN + DDZ_RES_KEY_LEN + DDZ_RES_TYPE_LEN +
            DDZ_RES_SHA256_HEX_LEN + DDZ_RES_MAX_ITEMS + DDZ_RES_MAX_FILE_BYTES +
            DDZ_RES_MAX_TOTAL_BYTES + DDZ_RES_MAX_RETRIES + DDZ_RES_STALL_TIMEOUT_MS +
-           DDZ_RES_PATH_MAX + DDZ_RES_SCOPE_DYNAMIC + DDZ_RES_ACK_PARTIAL +
+           DDZ_RES_PATH_MAX + DDZ_RES_MAX_PACKS + DDZ_RES_SCOPE_DYNAMIC + DDZ_RES_ACK_PARTIAL +
            DDZ_RES_ACK_SKIP + DDZ_RES_STAGE_IDLE + DDZ_RES_STAGE_CONNECTING +
            DDZ_RES_STAGE_MANIFEST + DDZ_RES_STAGE_VERIFYING + DDZ_RES_STAGE_DONE +
            DDZ_RES_STAGE_FAILED + DDZ_EV_RES_PROGRESS + DDZ_EV_RES_WARNING +

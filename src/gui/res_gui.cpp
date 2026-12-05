@@ -1,4 +1,5 @@
 #include "res_gui.h"
+#include "res_store.h"
 #include "sound.h"
 #include "scaffold_game.h"
 #include "widgets/widget_card.h"
@@ -29,6 +30,65 @@ static int parse_card_id_strict(const char* s, int* out_id)
 
 /* ------------------------------------------------- Session resource apply */
 
+static void apply_single_visual_audio_key(const char* key, const char* path)
+{
+    wchar_t wpath[DDZ_RES_PATH_MAX];
+    int card_id = -1;
+
+    if (!key || key[0] == '\0' || !path || path[0] == '\0') return;
+    wpath[0] = L'\0';
+    ui_utf8_to_wide(path, wpath, DDZ_RES_PATH_MAX);
+    if (wpath[0] == L'\0') return;
+
+    if (strcmp(key, "audio.bgm") == 0) {
+        sound_load_override_bgm_file(wpath);
+    } else if (strncmp(key, "audio.sfx.", 10) == 0) {
+        SoundId sid = SND_CLICK;
+        if (sound_id_from_sfx_name(key + 10, &sid)) {
+            sound_load_override_sfx_file(sid, wpath);
+        }
+    } else if (strcmp(key, "table.bg") == 0) {
+        game_scaffold_set_bg_image(wpath);
+    } else if (strcmp(key, "cards.back") == 0 ||
+               strcmp(key, "card.back") == 0) {
+        widget_card_set_back_image(wpath);
+    } else if (strncmp(key, "cards.", 6) == 0 &&
+               parse_card_id_strict(key + 6, &card_id)) {
+        widget_card_set_face_image(card_id, wpath);
+    } else if (strncmp(key, "card.face.", 10) == 0 &&
+               parse_card_id_strict(key + 10, &card_id)) {
+        widget_card_set_face_image(card_id, wpath);
+    }
+}
+
+static void apply_local_packs_layer(const AppSettings* settings)
+{
+    const char* dirs[DDZ_SETTINGS_MAX_RES_PACKS];
+    int dir_n = 0;
+    int i;
+    DdzResLocalItem* items;
+    int item_count = 0;
+
+    if (!settings || settings->res_pack_count <= 0) return;
+
+    for (i = 0; i < settings->res_pack_count && i < DDZ_SETTINGS_MAX_RES_PACKS; ++i) {
+        if (settings->res_packs[i][0] != '\0') {
+            dirs[dir_n++] = settings->res_packs[i];
+        }
+    }
+    if (dir_n <= 0) return;
+
+    items = (DdzResLocalItem*)calloc(DDZ_RES_MAX_ITEMS, sizeof(DdzResLocalItem));
+    if (!items) return;
+
+    if (ddz_res_resolve_local_dirs(dirs, dir_n, items, DDZ_RES_MAX_ITEMS, &item_count) == 0) {
+        for (i = 0; i < item_count; ++i) {
+            apply_single_visual_audio_key(items[i].key, items[i].path);
+        }
+    }
+    free(items);
+}
+
 void res_gui_reset_defaults(void)
 {
     sound_clear_overrides();
@@ -36,20 +96,29 @@ void res_gui_reset_defaults(void)
     game_scaffold_clear_bg_image();
 }
 
-void res_gui_apply_from_client(DdzClient* cli)
+void res_gui_apply_local_packs(const AppSettings* settings)
+{
+    res_gui_reset_defaults();
+    apply_local_packs_layer(settings);
+}
+
+void res_gui_apply_session(DdzClient* cli,
+                           const AppSettings* settings,
+                           int allow_local_fallback)
 {
     int n;
     int i;
 
     res_gui_reset_defaults();
+    if (allow_local_fallback && settings) {
+        apply_local_packs_layer(settings);
+    }
     if (!cli) return;
 
     n = ddz_client_res_count(cli);
     for (i = 0; i < n; ++i) {
         char key[DDZ_RES_KEY_LEN];
         char path[DDZ_RES_PATH_MAX];
-        wchar_t wpath[DDZ_RES_PATH_MAX];
-        int card_id = -1;
 
         key[0] = '\0';
         path[0] = '\0';
@@ -57,32 +126,13 @@ void res_gui_apply_from_client(DdzClient* cli)
                                    path, (int)sizeof(path))) {
             continue;
         }
-        if (key[0] == '\0' || path[0] == '\0') continue;
-
-        wpath[0] = L'\0';
-        ui_utf8_to_wide(path, wpath, DDZ_RES_PATH_MAX);
-        if (wpath[0] == L'\0') continue;
-
-        if (strcmp(key, "audio.bgm") == 0) {
-            sound_load_override_bgm_file(wpath);
-        } else if (strncmp(key, "audio.sfx.", 10) == 0) {
-            SoundId sid = SND_CLICK;
-            if (sound_id_from_sfx_name(key + 10, &sid)) {
-                sound_load_override_sfx_file(sid, wpath);
-            }
-        } else if (strcmp(key, "table.bg") == 0) {
-            game_scaffold_set_bg_image(wpath);
-        } else if (strcmp(key, "cards.back") == 0 ||
-                   strcmp(key, "card.back") == 0) {
-            widget_card_set_back_image(wpath);
-        } else if (strncmp(key, "cards.", 6) == 0 &&
-                   parse_card_id_strict(key + 6, &card_id)) {
-            widget_card_set_face_image(card_id, wpath);
-        } else if (strncmp(key, "card.face.", 10) == 0 &&
-                   parse_card_id_strict(key + 10, &card_id)) {
-            widget_card_set_face_image(card_id, wpath);
-        }
+        apply_single_visual_audio_key(key, path);
     }
+}
+
+void res_gui_apply_from_client(DdzClient* cli)
+{
+    res_gui_apply_session(cli, NULL, 0);
 }
 
 /* ----------------------------------------------------- Win32 folder picker */

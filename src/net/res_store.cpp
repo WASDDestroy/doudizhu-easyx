@@ -656,6 +656,7 @@ static void recompute_manifest(DdzResStore* store)
 
 typedef struct {
     DdzResEntry items[DDZ_RES_MAX_ITEMS];
+    char        paths[DDZ_RES_MAX_ITEMS][DDZ_RES_PATH_MAX];
     int         count;
     uint64_t    total_bytes;
 } ThemeLoadBag;
@@ -749,7 +750,9 @@ static int theme_bag_add_file(ThemeLoadBag* bag,
         bag->total_bytes -= bag->items[existing_idx].size;
         free(bag->items[existing_idx].data);
         bag->items[existing_idx] = entry;
+        snprintf(bag->paths[existing_idx], DDZ_RES_PATH_MAX, "%s", full_path);
     } else {
+        snprintf(bag->paths[bag->count], DDZ_RES_PATH_MAX, "%s", full_path);
         bag->items[bag->count++] = entry;
     }
     bag->total_bytes += fsize;
@@ -1013,20 +1016,17 @@ void ddz_res_store_free(DdzResStore* store)
     free(store);
 }
 
-int ddz_res_store_load_dir(DdzResStore* store,
-                           const char* dir,
-                           DdzMessageCatalog* msg_catalog_out,
-                           char* err, int err_cap)
+static int scan_single_dir_into_bag(ThemeLoadBag* bag,
+                                    const char* dir,
+                                    DdzMessageCatalog* msg_cat,
+                                    int* saw_messages,
+                                    char* err, int err_cap)
 {
-    ThemeLoadBag* bag;
-    DdzMessageCatalog parsed_cat;
-    int saw_messages = 0;
     char full[1024];
     int card_id;
-    int i;
 
     if (err && err_cap > 0) err[0] = '\0';
-    if (!store || !dir || !dir[0]) {
+    if (!bag || !dir || !dir[0]) {
         set_err_fmt(err, err_cap, "invalid resource directory");
         return -1;
     }
@@ -1035,38 +1035,33 @@ int ddz_res_store_load_dir(DdzResStore* store,
         return -1;
     }
 
-    ddz_msg_catalog_init_default(&parsed_cat);
-
-    bag = (ThemeLoadBag*)calloc(1, sizeof(ThemeLoadBag));
-    if (!bag) {
-        set_err_fmt(err, err_cap, "out of memory");
-        return -1;
-    }
+    if (msg_cat) ddz_msg_catalog_init_default(msg_cat);
+    if (saw_messages) *saw_messages = 0;
 
     /* 1. audio/bgm.wav */
     if (join_path_utf8(full, (int)sizeof(full), dir, "audio\\bgm.wav") == 0 &&
         is_regular_file_utf8(full, NULL)) {
         if (theme_bag_add_file(bag, "audio.bgm", "wav", full, 0,
-                               &parsed_cat, &saw_messages, err, err_cap) != 0) {
-            goto fail;
+                               msg_cat, saw_messages, err, err_cap) != 0) {
+            return -1;
         }
     }
 
     /* 2. audio/sfx/<name>.wav */
-    if (scan_audio_sfx(bag, dir, &parsed_cat, &saw_messages, err, err_cap) != 0) {
-        goto fail;
+    if (scan_audio_sfx(bag, dir, msg_cat, saw_messages, err, err_cap) != 0) {
+        return -1;
     }
 
     /* 3. table/bg.{png,jpg,bmp} */
     if (probe_image_variants(bag, dir, "table\\bg", "table.bg",
-                             &parsed_cat, &saw_messages, err, err_cap) != 0) {
-        goto fail;
+                             msg_cat, saw_messages, err, err_cap) != 0) {
+        return -1;
     }
 
     /* 4. cards/back.{png,jpg,bmp} */
     if (probe_image_variants(bag, dir, "cards\\back", "cards.back",
-                             &parsed_cat, &saw_messages, err, err_cap) != 0) {
-        goto fail;
+                             msg_cat, saw_messages, err, err_cap) != 0) {
+        return -1;
     }
 
     /* 5. cards/<0..53>.{png,jpg,bmp} */
@@ -1076,8 +1071,8 @@ int ddz_res_store_load_dir(DdzResStore* store,
         snprintf(stem, sizeof(stem), "cards\\%d", card_id);
         snprintf(key, sizeof(key), "cards.%d", card_id);
         if (probe_image_variants(bag, dir, stem, key,
-                                 &parsed_cat, &saw_messages, err, err_cap) != 0) {
-            goto fail;
+                                 msg_cat, saw_messages, err, err_cap) != 0) {
+            return -1;
         }
     }
 
@@ -1085,53 +1080,291 @@ int ddz_res_store_load_dir(DdzResStore* store,
     if (join_path_utf8(full, (int)sizeof(full), dir, "messages.txt") == 0 &&
         is_regular_file_utf8(full, NULL)) {
         if (theme_bag_add_file(bag, "messages", "txt", full, 0,
-                               &parsed_cat, &saw_messages, err, err_cap) != 0) {
-            goto fail;
+                               msg_cat, saw_messages, err, err_cap) != 0) {
+            return -1;
         }
     }
 
     /* 7. optional manifest.txt */
     if (join_path_utf8(full, (int)sizeof(full), dir, "manifest.txt") == 0 &&
         is_regular_file_utf8(full, NULL)) {
-        if (parse_manifest_txt(bag, dir, full, &parsed_cat, &saw_messages,
+        if (parse_manifest_txt(bag, dir, full, msg_cat, saw_messages,
                                err, err_cap) != 0) {
-            goto fail;
+            return -1;
         }
     }
 
-    /* Commit atomically: drop old THEME entries, preserve DYNAMIC entries. */
+    return 0;
+}
+
+static void commit_bag_to_store(DdzResStore* store, ThemeLoadBag* bag)
+{
+    int i;
+    int write_idx = 0;
+    for (i = 0; i < store->count; ++i) {
+        if (store->entries[i].scope == DDZ_RES_SCOPE_THEME) {
+            free(store->entries[i].data);
+            store->entries[i].data = NULL;
+        } else {
+            if (write_idx != i) store->entries[write_idx] = store->entries[i];
+            ++write_idx;
+        }
+    }
+    store->count = write_idx;
+
+    for (i = 0; i < bag->count; ++i) {
+        store->entries[store->count++] = bag->items[i];
+        bag->items[i].data = NULL;
+    }
+    recompute_manifest(store);
+}
+
+int ddz_res_store_load_dirs(DdzResStore* store,
+                            const char* const* dirs,
+                            int dir_count,
+                            int strict_all,
+                            DdzMessageCatalog* msg_catalog_out,
+                            char* err, int err_cap)
+{
+    ThemeLoadBag* merged;
+    DdzMessageCatalog merged_cat;
+    int merged_saw_messages = 0;
+    int valid_packs = 0;
+    int p;
+
+    if (err && err_cap > 0) err[0] = '\0';
+    if (!store || dir_count < 0 || dir_count > DDZ_RES_MAX_PACKS ||
+        (dir_count > 0 && !dirs)) {
+        set_err_fmt(err, err_cap, "invalid resource directory list");
+        return -1;
+    }
+
+    ddz_msg_catalog_init_default(&merged_cat);
+    if (dir_count == 0) {
+        ThemeLoadBag empty_bag;
+        empty_bag.count = 0;
+        empty_bag.total_bytes = 0u;
+        commit_bag_to_store(store, &empty_bag);
+        if (msg_catalog_out) *msg_catalog_out = merged_cat;
+        return 0;
+    }
+
+    merged = (ThemeLoadBag*)calloc(1, sizeof(ThemeLoadBag));
+    if (!merged) {
+        set_err_fmt(err, err_cap, "out of memory");
+        return -1;
+    }
+
+    for (p = 0; p < dir_count; ++p) {
+        const char* dir = dirs[p];
+        ThemeLoadBag* pack_bag;
+        DdzMessageCatalog pack_cat;
+        int pack_saw_msg = 0;
+        char pack_err[256];
+        int j;
+
+        if (!dir || !dir[0]) {
+            if (strict_all) {
+                set_err_fmt(err, err_cap, "invalid resource directory");
+                goto fail;
+            }
+            if (err && err_cap > 0 && err[0] == '\0') {
+                set_err_fmt(err, err_cap, "invalid resource directory");
+            }
+            continue;
+        }
+
+        pack_bag = (ThemeLoadBag*)calloc(1, sizeof(ThemeLoadBag));
+        if (!pack_bag) {
+            set_err_fmt(err, err_cap, "out of memory");
+            goto fail;
+        }
+
+        pack_err[0] = '\0';
+        if (scan_single_dir_into_bag(pack_bag, dir, &pack_cat, &pack_saw_msg,
+                                     pack_err, (int)sizeof(pack_err)) != 0) {
+            free_entry_array(pack_bag->items, pack_bag->count);
+            free(pack_bag);
+            if (strict_all) {
+                set_err_fmt(err, err_cap, "%s", pack_err[0] ? pack_err : "failed to load resource directory");
+                goto fail;
+            }
+            if (err && err_cap > 0 && err[0] == '\0') {
+                set_err_fmt(err, err_cap, "%s", pack_err[0] ? pack_err : "failed to load resource directory");
+            }
+            continue;
+        }
+
+        ++valid_packs;
+        for (j = 0; j < pack_bag->count; ++j) {
+            if (theme_bag_find(merged, pack_bag->items[j].key) >= 0) {
+                /* Shadowed by higher-priority pack: drop without counting toward limits. */
+                free(pack_bag->items[j].data);
+                pack_bag->items[j].data = NULL;
+                continue;
+            }
+            if (merged->count >= DDZ_RES_MAX_ITEMS) {
+                free_entry_array(pack_bag->items + j, pack_bag->count - j);
+                free(pack_bag);
+                if (strict_all) {
+                    set_err_fmt(err, err_cap, "too many resource items (max %d)", DDZ_RES_MAX_ITEMS);
+                    goto fail;
+                }
+                if (err && err_cap > 0 && err[0] == '\0') {
+                    set_err_fmt(err, err_cap, "too many resource items (max %d)", DDZ_RES_MAX_ITEMS);
+                }
+                pack_bag = NULL;
+                break;
+            }
+            if (merged->total_bytes + pack_bag->items[j].size > (uint64_t)DDZ_RES_MAX_TOTAL_BYTES) {
+                if (strict_all) {
+                    free_entry_array(pack_bag->items + j, pack_bag->count - j);
+                    free(pack_bag);
+                    set_err_fmt(err, err_cap, "total resource size exceeds %d bytes", DDZ_RES_MAX_TOTAL_BYTES);
+                    goto fail;
+                }
+                free(pack_bag->items[j].data);
+                pack_bag->items[j].data = NULL;
+                continue;
+            }
+            merged->items[merged->count] = pack_bag->items[j];
+            snprintf(merged->paths[merged->count], DDZ_RES_PATH_MAX, "%s", pack_bag->paths[j]);
+            merged->total_bytes += pack_bag->items[j].size;
+            merged->count++;
+            pack_bag->items[j].data = NULL;
+        }
+
+        if (pack_saw_msg && !merged_saw_messages) {
+            merged_cat = pack_cat;
+            merged_saw_messages = 1;
+        }
+        if (pack_bag) {
+            free(pack_bag);
+        }
+    }
+
+    if (valid_packs == 0) {
+        if (err && err_cap > 0 && err[0] == '\0') {
+            set_err_fmt(err, err_cap, "failed to load resource directory");
+        }
+        goto fail;
+    }
+
+    /* Ensure store capacity for merged THEME + existing DYNAMIC entries. */
     {
-        int write_idx = 0;
+        int dyn_count = 0;
+        int i;
         for (i = 0; i < store->count; ++i) {
-            if (store->entries[i].scope == DDZ_RES_SCOPE_THEME) {
-                free(store->entries[i].data);
-                store->entries[i].data = NULL;
-            } else {
-                if (write_idx != i) store->entries[write_idx] = store->entries[i];
-                ++write_idx;
+            if (store->entries[i].scope != DDZ_RES_SCOPE_THEME) {
+                ++dyn_count;
             }
         }
-        store->count = write_idx;
-
-        if (store->count + bag->count > DDZ_RES_STORE_CAP) {
+        if (dyn_count + merged->count > DDZ_RES_STORE_CAP) {
             set_err_fmt(err, err_cap, "resource store capacity exceeded");
             goto fail;
         }
-        for (i = 0; i < bag->count; ++i) {
-            store->entries[store->count++] = bag->items[i];
-            bag->items[i].data = NULL;
-        }
     }
 
-    free(bag);
-    recompute_manifest(store);
-    if (msg_catalog_out) *msg_catalog_out = parsed_cat;
+    commit_bag_to_store(store, merged);
+    free(merged);
+    if (msg_catalog_out) *msg_catalog_out = merged_cat;
     return 0;
 
 fail:
+    free_entry_array(merged->items, merged->count);
+    free(merged);
+    return -1;
+}
+
+int ddz_res_store_load_dir(DdzResStore* store,
+                           const char* dir,
+                           DdzMessageCatalog* msg_catalog_out,
+                           char* err, int err_cap)
+{
+    return ddz_res_store_load_dirs(store, &dir, 1, 1, msg_catalog_out, err, err_cap);
+}
+
+int ddz_res_store_probe_dir(const char* dir,
+                            int* out_items,
+                            uint64_t* out_bytes,
+                            char* err, int err_cap)
+{
+    ThemeLoadBag* bag;
+    DdzMessageCatalog cat;
+    int saw_msg = 0;
+    int rc;
+
+    if (out_items) *out_items = 0;
+    if (out_bytes) *out_bytes = 0u;
+    if (err && err_cap > 0) err[0] = '\0';
+
+    bag = (ThemeLoadBag*)calloc(1, sizeof(ThemeLoadBag));
+    if (!bag) {
+        set_err_fmt(err, err_cap, "out of memory");
+        return -1;
+    }
+
+    rc = scan_single_dir_into_bag(bag, dir, &cat, &saw_msg, err, err_cap);
+    if (rc == 0) {
+        if (out_items) *out_items = bag->count;
+        if (out_bytes) *out_bytes = bag->total_bytes;
+    }
     free_entry_array(bag->items, bag->count);
     free(bag);
-    return -1;
+    return rc;
+}
+
+int ddz_res_resolve_local_dirs(const char* const* dirs,
+                               int dir_count,
+                               DdzResLocalItem* out_items,
+                               int cap,
+                               int* out_count)
+{
+    int p;
+    int count = 0;
+
+    if (out_count) *out_count = 0;
+    if (dir_count < 0 || dir_count > DDZ_RES_MAX_PACKS) return -1;
+    if (dir_count > 0 && !dirs) return -1;
+    if (cap < 0 || (cap > 0 && !out_items)) return -1;
+    if (dir_count == 0 || cap == 0) return 0;
+
+    for (p = 0; p < dir_count && count < cap; ++p) {
+        const char* dir = dirs[p];
+        ThemeLoadBag* pack_bag;
+        DdzMessageCatalog cat;
+        int saw_msg = 0;
+        char pack_err[128];
+        int j;
+
+        if (!dir || !dir[0]) continue;
+        pack_bag = (ThemeLoadBag*)calloc(1, sizeof(ThemeLoadBag));
+        if (!pack_bag) return -1;
+
+        if (scan_single_dir_into_bag(pack_bag, dir, &cat, &saw_msg,
+                                     pack_err, (int)sizeof(pack_err)) == 0) {
+            for (j = 0; j < pack_bag->count && count < cap; ++j) {
+                int k;
+                int dup = 0;
+                for (k = 0; k < count; ++k) {
+                    if (strcmp(out_items[k].key, pack_bag->items[j].key) == 0) {
+                        dup = 1;
+                        break;
+                    }
+                }
+                if (dup) continue;
+                snprintf(out_items[count].key, DDZ_RES_KEY_LEN, "%s", pack_bag->items[j].key);
+                snprintf(out_items[count].type, DDZ_RES_TYPE_LEN, "%s", pack_bag->items[j].type);
+                snprintf(out_items[count].path, DDZ_RES_PATH_MAX, "%s", pack_bag->paths[j]);
+                ++count;
+            }
+        }
+        free_entry_array(pack_bag->items, pack_bag->count);
+        free(pack_bag);
+    }
+
+    if (out_count) *out_count = count;
+    return 0;
 }
 
 int ddz_res_store_set_dynamic(DdzResStore* store,

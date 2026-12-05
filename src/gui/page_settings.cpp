@@ -3,6 +3,7 @@
 #include "settings_store.h"
 #include "avatar_gui.h"
 #include "res_gui.h"
+#include "res_store.h"
 #include "widget_glow.h"
 
 #include <stdio.h>
@@ -18,14 +19,15 @@ enum {
     ID_SET_FPS_LIMIT  = 206,
     ID_SET_SCREEN     = 207,
     ID_SET_MONITOR    = 208,
-    ID_SET_RESOLUTION  = 209,
-    ID_SET_UI_SCALE    = 210,
+    ID_SET_RESOLUTION = 209,
+    ID_SET_UI_SCALE   = 210,
     ID_SET_AVATAR_PICK = 211,
     ID_SET_AVATAR_CLR  = 212,
-    ID_SET_CACHE_INFO  = 213,
-    ID_SET_CACHE_CLR   = 214,
-    ID_SET_BACK_MENU   = 215,
-    ID_SET_BACK_GAME   = 216
+    ID_SET_RES_PACKS   = 213,
+    ID_SET_CACHE_INFO  = 214,
+    ID_SET_CACHE_CLR   = 215,
+    ID_SET_BACK_MENU   = 216,
+    ID_SET_BACK_GAME   = 217
 };
 
 static const wchar_t* k_screen_opts[3] = {
@@ -37,8 +39,8 @@ static const wchar_t* k_screen_opts[3] = {
 static const wchar_t* k_monitor_auto_opt = L"自动 (跟随当前窗口)";
 
 typedef struct {
-    const AppState*     app;
-    const PageSettings* ps;
+    AppState*     app;
+    PageSettings* ps;
 } SettingsRightCtx;
 
 static int clamp_range(int v, int lo, int hi)
@@ -135,6 +137,116 @@ static void refresh_res_cache_stats(PageSettings* ps)
         swprintf(line, 96, L"资源缓存: 空 (%ls)", sz_buf);
     }
     widget_textview_set_text(&ps->tv_res_cache, line);
+}
+
+static void extract_pack_basename_w(const char* utf8_path, wchar_t* out, int cap)
+{
+    wchar_t wfull[DDZ_SETTINGS_RES_DIR_CAP];
+    const wchar_t* base;
+    int i;
+    if (!out || cap <= 0) return;
+    out[0] = L'\0';
+    if (!utf8_path || !utf8_path[0]) return;
+
+    ui_utf8_to_wide(utf8_path, wfull, DDZ_SETTINGS_RES_DIR_CAP);
+    base = wfull;
+    for (i = 0; wfull[i] != L'\0'; ++i) {
+        if ((wfull[i] == L'\\' || wfull[i] == L'/') && wfull[i + 1] != L'\0') {
+            base = &wfull[i + 1];
+        }
+    }
+    wcsncpy(out, base, (size_t)(cap - 1));
+    out[cap - 1] = L'\0';
+}
+
+static int path_equal_ci_utf8(const char* a, const char* b)
+{
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        char ca = *a;
+        char cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca == '/') ca = '\\';
+        if (cb == '/') cb = '\\';
+        if (ca != cb) return 0;
+        ++a;
+        ++b;
+    }
+    return (*a == '\0' && *b == '\0') ? 1 : 0;
+}
+
+static void refresh_res_packs_ui(PageSettings* ps, const AppState* app)
+{
+    WidgetPackItem items[WIDGET_PACK_LIST_MAX];
+    int n = 0;
+    int i;
+    wchar_t lbl[64];
+
+    if (!ps || !app) return;
+    memset(items, 0, sizeof(items));
+
+    n = app->settings.res_pack_count;
+    if (n < 0) n = 0;
+    if (n > WIDGET_PACK_LIST_MAX) n = WIDGET_PACK_LIST_MAX;
+
+    for (i = 0; i < n; ++i) {
+        int item_cnt = 0;
+        uint64_t total_bytes = 0u;
+        char probe_err[128];
+
+        extract_pack_basename_w(app->settings.res_packs[i], items[i].name, 96);
+        ui_utf8_to_wide(app->settings.res_packs[i], items[i].path, 512);
+        probe_err[0] = '\0';
+        if (ddz_res_store_probe_dir(app->settings.res_packs[i],
+                                    &item_cnt, &total_bytes,
+                                    probe_err, (int)sizeof(probe_err)) == 0) {
+            wchar_t sz_buf[32];
+            res_gui_format_bytes(total_bytes, sz_buf, 32);
+            swprintf(items[i].meta, 64, L"%d 项 · %ls", item_cnt, sz_buf);
+            items[i].valid = 1;
+        } else {
+            wcsncpy(items[i].meta, L"目录无效或校验失败", 63);
+            items[i].meta[63] = L'\0';
+            items[i].valid = 0;
+        }
+    }
+
+    widget_pack_list_set_items(&ps->pack_list, items, n);
+    widget_pack_list_set_enabled(&ps->pack_list, (ps->return_page != PAGE_GAME) ? 1 : 0);
+
+    swprintf(lbl, 64, L"资源包管理 (%d)", n);
+    widget_button_set_label(&ps->btn_res_packs, lbl);
+    widget_button_set_style(&ps->btn_res_packs,
+                            ps->right_mode ? WIDGET_BTN_STYLE_PRIMARY : WIDGET_BTN_STYLE_NEUTRAL);
+}
+
+static void layout_pack_manager_right(PageSettings* ps)
+{
+    const UiRect* r;
+    int compact;
+    int pad;
+    int top_y;
+    int hdr_h;
+    int list_y;
+    int list_h;
+    int btn_w;
+
+    if (!ps) return;
+    r = &ps->sc.right_panel;
+    compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    pad = ui_dp(28);
+    top_y = r->y + ui_dp(compact ? 16 : 22);
+    hdr_h = ui_dp(36);
+    btn_w = ui_dp(136);
+
+    ps->btn_packs_back_preview.rect = ui_rect_make(r->x + r->w - pad - btn_w, top_y, btn_w, hdr_h);
+
+    list_y = top_y + ui_dp(compact ? 64 : 74);
+    list_h = (r->y + r->h - ui_dp(compact ? 18 : 24)) - list_y;
+    if (list_h < ui_dp(180)) list_h = ui_dp(180);
+    widget_pack_list_layout(&ps->pack_list,
+                            ui_rect_make(r->x + pad, list_y, r->w - pad * 2, list_h));
 }
 
 static void refresh_monitor_dropdown(PageSettings* ps, const AppState* app)
@@ -268,6 +380,29 @@ static void draw_multi_monitor_schematic(const UiRect* area_r,
     }
 }
 
+static void draw_pack_manager_right(const UiRect* r,
+                                    const PageSettings* ps,
+                                    const AppState* app)
+{
+    int compact = (ui_px_to_dp(r->h) < 520) ? 1 : 0;
+    int pad = ui_dp(28);
+    int top_y = r->y + ui_dp(compact ? 16 : 22);
+    UiRect hdr_r = ui_rect_make(r->x + pad, top_y,
+                                r->w - pad * 2 - ui_dp(148), ui_dp(36));
+    UiRect sub_r = ui_rect_make(r->x + pad, top_y + ui_dp(38),
+                                r->w - pad * 2, ui_dp(22));
+    (void)app;
+
+    ui_draw_text_rect(&hdr_r, L"资源包管理", UI_COL_ACCENT, 26, 1,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    ui_draw_text_rect(&sub_r,
+                      L"单人模式自动加载；联机模式可在联机大厅勾选使用。上方优先级更高。",
+                      UI_COL_TEXT_MUTED, 14, 0,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    widget_button_draw(&ps->btn_packs_back_preview);
+    widget_pack_list_draw(&ps->pack_list);
+}
+
 static void settings_right_draw(const UiRect* r, void* user)
 {
     SettingsRightCtx* ctx = (SettingsRightCtx*)user;
@@ -281,11 +416,16 @@ static void settings_right_draw(const UiRect* r, void* user)
     int audio_h;
     int video_y;
     int video_h;
-    wchar_t buf[512];
+    wchar_t buf[640];
 
     if (!ctx || !ctx->app) return;
     app = ctx->app;
     ps = ctx->ps;
+
+    if (ps && ps->right_mode == 1) {
+        draw_pack_manager_right(r, ps, app);
+        return;
+    }
 
     hdr_r = ui_rect_make(r->x + pad28, r->y + ui_dp(compact ? 16 : 22),
                          r->w - pad28 * 2, ui_dp(36));
@@ -362,7 +502,7 @@ static void settings_right_draw(const UiRect* r, void* user)
         UiRect title_r = ui_rect_make(video_box.x + pad18, video_box.y + ui_dp(12),
                                       video_box.w - pad18 * 2, ui_dp(28));
         int info_y = video_box.y + ui_dp(44);
-        int info_h = ui_dp(172);
+        int info_h = ui_dp(190);
         UiRect info_r = ui_rect_make(video_box.x + pad18, info_y,
                                      video_box.w - pad18 * 2, info_h);
         UiRenderState rs;
@@ -382,9 +522,19 @@ static void settings_right_draw(const UiRect* r, void* user)
         wchar_t fps_text[64];
         wchar_t scale_pending[48];
         wchar_t cache_sz[48];
+        wchar_t packs_line[128];
 
         ui_render_get_state(&rs);
         res_gui_format_bytes(ps ? ps->cache_bytes : 0ULL, cache_sz, 48);
+        if (app->settings.res_pack_count > 0) {
+            wchar_t top_name[64];
+            extract_pack_basename_w(app->settings.res_packs[0], top_name, 64);
+            swprintf(packs_line, 128, L"%d 个 (最高优先: %ls)",
+                     app->settings.res_pack_count,
+                     top_name[0] ? top_name : L"-");
+        } else {
+            wcscpy(packs_line, L"0 个 (使用内置默认资源)");
+        }
         dpi_pct = (rs.monitor_dpi * 100 + 48) / 96;
         eff_pct = (int)(rs.ui_scale * 100.0f + 0.5f);
         if (ps && ps->ui_scale_pending_apply) {
@@ -422,7 +572,7 @@ static void settings_right_draw(const UiRect* r, void* user)
         ui_draw_text_rect(&title_r, L"画面与显示配置", UI_COL_ACCENT, 18, 1,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        swprintf(buf, 512,
+        swprintf(buf, 640,
                  L"当前屏幕模式: %ls (切换即刻生效)\n"
                  L"目标显示器: %ls (共 %d 台)\n"
                  L"渲染分辨率: %d x %d (%ls · %ls)\n"
@@ -430,6 +580,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                  L"界面缩放: %d%% (系统 DPI %d%% × 用户 %d%%%ls · 逻辑 %dx%d dp)%ls\n"
                  L"帧率上限: %ls\n"
                  L"界面动画开关: %ls   ·   对局短消息: %ls\n"
+                 L"已加载资源包: %ls\n"
                  L"本地资源缓存: %d 个文件 (%ls)",
                  (sm >= 0 && sm < 3) ? k_screen_opts[sm] : L"窗口化",
                  mon_text,
@@ -449,6 +600,7 @@ static void settings_right_draw(const UiRect* r, void* user)
                  fps_text,
                  ae ? L"开启" : L"关闭",
                  app->settings.show_quick_messages ? L"开启" : L"关闭",
+                 packs_line,
                  ps ? ps->cache_files : 0,
                  cache_sz);
         ui_draw_text_rect(&info_r, buf, UI_COL_TEXT, 15, 0, DT_LEFT | DT_TOP);
@@ -548,6 +700,9 @@ void page_settings_init(PageSettings* ps, AppState* app)
     widget_button_init(&ps->btn_avatar_pick, zero, L"选择位图头像 (256x256)", WIDGET_BTN_STYLE_NEUTRAL);
     widget_button_init(&ps->btn_avatar_clear, zero, L"恢复默认文本头像", WIDGET_BTN_STYLE_NEUTRAL);
     ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
+    widget_button_init(&ps->btn_res_packs, zero, L"资源包管理 (0)", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_button_init(&ps->btn_packs_back_preview, zero, L"返回参数预览", WIDGET_BTN_STYLE_NEUTRAL);
+    widget_pack_list_init(&ps->pack_list, ui_rect_make(0, 0, 500, 400));
     widget_textview_init(&ps->tv_res_cache, zero, L"资源缓存: 0 个文件 (0 B)", 14, 0,
                          UI_COL_TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     widget_button_init(&ps->btn_res_cache_clear, zero, L"清理资源缓存", WIDGET_BTN_STYLE_NEUTRAL);
@@ -567,9 +722,12 @@ void page_settings_init(PageSettings* ps, AppState* app)
     menu_scaffold_add_slider(&ps->sc, ID_SET_UI_SCALE, &ps->sld_ui_scale, 44, 10);
     menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_PICK, &ps->btn_avatar_pick, 38, 8);
     menu_scaffold_add_button(&ps->sc, ID_SET_AVATAR_CLR, &ps->btn_avatar_clear, 38, 10);
+    menu_scaffold_add_button(&ps->sc, ID_SET_RES_PACKS, &ps->btn_res_packs, 38, 10);
     menu_scaffold_add_textview(&ps->sc, ID_SET_CACHE_INFO, &ps->tv_res_cache, 24, 4);
     menu_scaffold_add_button(&ps->sc, ID_SET_CACHE_CLR, &ps->btn_res_cache_clear, 38, 10);
 
+    ps->right_mode = 0;
+    refresh_res_packs_ui(ps, app);
     page_settings_set_return_page(ps, PAGE_MENU, app->win_w, app->win_h);
 }
 
@@ -586,6 +744,7 @@ void page_settings_set_return_page(PageSettings* ps, PageId return_page,
     menu_scaffold_collapse_dropdowns(&ps->sc);
 
     ps->return_page = return_page;
+    widget_pack_list_set_enabled(&ps->pack_list, (return_page != PAGE_GAME) ? 1 : 0);
     if (return_page == PAGE_GAME) {
         wcsncpy(ps->sc.subtitle, L"对局进行中 · 设置即时生效", 95);
         ps->sc.subtitle[95] = L'\0';
@@ -628,12 +787,158 @@ void page_settings_sync(PageSettings* ps, const AppState* app)
     widget_hover_reset(&ps->btn_back_menu.hover);
     ps->btn_back_game.pressed = 0;
     widget_hover_reset(&ps->btn_back_game.hover);
+    ps->btn_packs_back_preview.pressed = 0;
+    widget_hover_reset(&ps->btn_packs_back_preview.hover);
     ps->sfx_preview_dirty = 0;
     ps->settings_dirty = 0;
     ps->ui_scale_pending_apply = 0;
     ps->btn_avatar_clear.enabled = avatar_gui_has_local_custom();
     ps->avatar_status[0] = L'\0';
     refresh_res_cache_stats(ps);
+    widget_pack_list_set_status(&ps->pack_list, NULL, 0);
+    refresh_res_packs_ui(ps, app);
+}
+
+static void settings_right_event(const UiRect* r, const ExMessage* msg, void* user)
+{
+    SettingsRightCtx* ctx = (SettingsRightCtx*)user;
+    PageSettings* ps;
+    AppState* app;
+    int idx_a = -1;
+    int idx_b = -1;
+    WidgetPackAction pact;
+    (void)r;
+
+    if (!ctx || !ctx->ps || !ctx->app || ctx->ps->right_mode != 1) return;
+    ps = ctx->ps;
+    app = ctx->app;
+
+    if (widget_button_handle(&ps->btn_packs_back_preview, msg)) {
+        sound_play(SND_CLICK);
+        ps->right_mode = 0;
+        widget_button_set_style(&ps->btn_res_packs, WIDGET_BTN_STYLE_NEUTRAL);
+        return;
+    }
+
+    pact = widget_pack_list_handle(&ps->pack_list, msg, &idx_a, &idx_b);
+    if (pact == WIDGET_PACK_ACT_NONE) return;
+    if (ps->return_page == PAGE_GAME) return;
+
+    if (pact == WIDGET_PACK_ACT_ADD) {
+        wchar_t wdir[DDZ_SETTINGS_RES_DIR_CAP];
+        char utf8_dir[DDZ_SETTINGS_RES_DIR_CAP];
+        int i;
+        int item_cnt = 0;
+        uint64_t total_bytes = 0u;
+        char probe_err[192];
+
+        sound_play(SND_CLICK);
+        if (app->settings.res_pack_count >= DDZ_SETTINGS_MAX_RES_PACKS) {
+            sound_play(SND_ERROR);
+            widget_pack_list_set_status(&ps->pack_list, L"已达到资源包数量上限 (16 个)", 1);
+            return;
+        }
+        if (!res_gui_pick_dir_dialog(L"选择要添加的资源包目录", wdir, DDZ_SETTINGS_RES_DIR_CAP)) {
+            return;
+        }
+        utf8_dir[0] = '\0';
+        ui_wide_to_utf8(wdir, utf8_dir, DDZ_SETTINGS_RES_DIR_CAP);
+        if (utf8_dir[0] == '\0') return;
+
+        for (i = 0; i < app->settings.res_pack_count; ++i) {
+            if (path_equal_ci_utf8(app->settings.res_packs[i], utf8_dir)) {
+                sound_play(SND_ERROR);
+                widget_pack_list_set_status(&ps->pack_list, L"该资源包已在列表中，可直接调整优先级", 1);
+                return;
+            }
+        }
+
+        probe_err[0] = '\0';
+        if (ddz_res_store_probe_dir(utf8_dir, &item_cnt, &total_bytes,
+                                    probe_err, (int)sizeof(probe_err)) != 0) {
+            wchar_t werr[96];
+            wchar_t msg_buf[128];
+            sound_play(SND_ERROR);
+            ui_utf8_to_wide(probe_err, werr, 96);
+            swprintf(msg_buf, 128, L"资源包校验失败: %ls",
+                     werr[0] ? werr : L"目录内容不合法");
+            widget_pack_list_set_status(&ps->pack_list, msg_buf, 1);
+            return;
+        }
+
+        snprintf(app->settings.res_packs[app->settings.res_pack_count],
+                 DDZ_SETTINGS_RES_DIR_CAP, "%s", utf8_dir);
+        app->settings.res_pack_count++;
+        settings_store_save(&app->settings);
+        ps->pack_list.selected = app->settings.res_pack_count - 1;
+        refresh_res_packs_ui(ps, app);
+        res_gui_apply_local_packs(&app->settings);
+        {
+            wchar_t ok_msg[128];
+            wchar_t sz_buf[32];
+            res_gui_format_bytes(total_bytes, sz_buf, 32);
+            swprintf(ok_msg, 128, L"已添加资源包 (%d 项, %ls) 并立即生效", item_cnt, sz_buf);
+            widget_pack_list_set_status(&ps->pack_list, ok_msg, 0);
+        }
+    } else if (pact == WIDGET_PACK_ACT_REMOVE) {
+        int i;
+        if (idx_a < 0 || idx_a >= app->settings.res_pack_count) return;
+        sound_play(SND_CLICK);
+        for (i = idx_a + 1; i < app->settings.res_pack_count; ++i) {
+            snprintf(app->settings.res_packs[i - 1], DDZ_SETTINGS_RES_DIR_CAP,
+                     "%s", app->settings.res_packs[i]);
+        }
+        app->settings.res_pack_count--;
+        app->settings.res_packs[app->settings.res_pack_count][0] = '\0';
+        settings_store_save(&app->settings);
+        if (ps->pack_list.selected >= app->settings.res_pack_count) {
+            ps->pack_list.selected = app->settings.res_pack_count - 1;
+        }
+        refresh_res_packs_ui(ps, app);
+        res_gui_apply_local_packs(&app->settings);
+        widget_pack_list_set_status(&ps->pack_list, L"已移除选中的资源包", 0);
+    } else if (pact == WIDGET_PACK_ACT_MOVE) {
+        char moved[DDZ_SETTINGS_RES_DIR_CAP];
+        int i;
+        if (idx_a < 0 || idx_a >= app->settings.res_pack_count ||
+            idx_b < 0 || idx_b >= app->settings.res_pack_count ||
+            idx_a == idx_b) {
+            return;
+        }
+        sound_play(SND_CLICK);
+        snprintf(moved, sizeof(moved), "%s", app->settings.res_packs[idx_a]);
+        if (idx_a < idx_b) {
+            for (i = idx_a; i < idx_b; ++i) {
+                snprintf(app->settings.res_packs[i], DDZ_SETTINGS_RES_DIR_CAP,
+                         "%s", app->settings.res_packs[i + 1]);
+            }
+        } else {
+            for (i = idx_a; i > idx_b; --i) {
+                snprintf(app->settings.res_packs[i], DDZ_SETTINGS_RES_DIR_CAP,
+                         "%s", app->settings.res_packs[i - 1]);
+            }
+        }
+        snprintf(app->settings.res_packs[idx_b], DDZ_SETTINGS_RES_DIR_CAP, "%s", moved);
+        settings_store_save(&app->settings);
+        ps->pack_list.selected = idx_b;
+        refresh_res_packs_ui(ps, app);
+        res_gui_apply_local_packs(&app->settings);
+        {
+            wchar_t mv_msg[128];
+            swprintf(mv_msg, 128, L"已调整至优先级 #%d 并立即生效", idx_b + 1);
+            widget_pack_list_set_status(&ps->pack_list, mv_msg, 0);
+        }
+    } else if (pact == WIDGET_PACK_ACT_CLEAR) {
+        if (app->settings.res_pack_count <= 0) return;
+        sound_play(SND_CLICK);
+        memset(app->settings.res_packs, 0, sizeof(app->settings.res_packs));
+        app->settings.res_pack_count = 0;
+        settings_store_save(&app->settings);
+        ps->pack_list.selected = -1;
+        refresh_res_packs_ui(ps, app);
+        res_gui_apply_local_packs(&app->settings);
+        widget_pack_list_set_status(&ps->pack_list, L"已清空所有资源包，恢复内置默认资源", 0);
+    }
 }
 
 static SettingsAction leave_settings_action(PageSettings* ps, AppState* app,
@@ -660,6 +965,7 @@ void page_settings_layout(PageSettings* ps, int win_w, int win_h)
 {
     if (!ps) return;
     menu_scaffold_layout(&ps->sc, win_w, win_h);
+    layout_pack_manager_right(ps);
 }
 
 SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMessage* msg)
@@ -674,6 +980,12 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
             menu_scaffold_collapse_dropdowns(&ps->sc);
             return SETTINGS_ACT_NONE;
         }
+        if (ps->right_mode == 1) {
+            sound_play(SND_CLICK);
+            ps->right_mode = 0;
+            widget_button_set_style(&ps->btn_res_packs, WIDGET_BTN_STYLE_NEUTRAL);
+            return SETTINGS_ACT_NONE;
+        }
         return leave_settings_action(ps, app,
                                      (ps->return_page == PAGE_GAME)
                                          ? SETTINGS_ACT_BACK_GAME
@@ -682,7 +994,7 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
 
     ctx.app = app;
     ctx.ps = ps;
-    menu_scaffold_set_right(&ps->sc, settings_right_draw, NULL, &ctx);
+    menu_scaffold_set_right(&ps->sc, settings_right_draw, settings_right_event, &ctx);
 
     if (menu_scaffold_handle(&ps->sc, msg, &id)) {
         switch (id) {
@@ -813,6 +1125,17 @@ SettingsAction page_settings_handle(PageSettings* ps, AppState* app, const ExMes
                 ddz_client_set_avatar_b64(app->client, avatar_gui_local_b64());
             }
             break;
+        case ID_SET_RES_PACKS:
+            sound_play(SND_CLICK);
+            ps->right_mode = !ps->right_mode;
+            if (ps->right_mode) {
+                refresh_res_packs_ui(ps, app);
+                layout_pack_manager_right(ps);
+                widget_pack_list_set_status(&ps->pack_list, NULL, 0);
+            } else {
+                widget_button_set_style(&ps->btn_res_packs, WIDGET_BTN_STYLE_NEUTRAL);
+            }
+            break;
         case ID_SET_CACHE_CLR: {
             char dir[DDZ_RES_PATH_MAX];
             sound_play(SND_CLICK);
@@ -861,8 +1184,8 @@ void page_settings_draw(const PageSettings* ps, const AppState* app)
 {
     SettingsRightCtx ctx;
     if (!ps || !app) return;
-    ctx.app = app;
-    ctx.ps = ps;
+    ctx.app = (AppState*)app;
+    ctx.ps = (PageSettings*)ps;
     ((PageSettings*)ps)->sc.right_draw = settings_right_draw;
     ((PageSettings*)ps)->sc.right_user = &ctx;
     menu_scaffold_draw(&ps->sc);

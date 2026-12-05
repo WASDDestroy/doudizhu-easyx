@@ -4,6 +4,7 @@
 #include "app_state.h"
 #include "scaffold_menu.h"
 #include "widgets/widget_button.h"
+#include "widgets/widget_checkbox.h"
 #include "widgets/widget_textview.h"
 
 typedef enum {
@@ -37,11 +38,10 @@ typedef struct {
     UiRect         avatar_preview_rect;
     WidgetButton   btn_bot_cycle;
     WidgetButton   btn_host_port;
+    WidgetCheckbox chk_lan_use_packs;
     WidgetButton   btn_res_policy;
-    WidgetButton   btn_res_dir_pick;
-    WidgetButton   btn_res_dir_clear;
-    UiRect         host_res_dir_rect;
-    int            has_res_dir;
+    UiRect         host_res_info_rect;
+    int            has_loaded_packs;
     WidgetButton   btn_host_start;
     WidgetButton   btn_join_ip;
     WidgetButton   btn_join_port;
@@ -73,6 +73,7 @@ typedef struct {
 } PageMenu;
 
 void       page_menu_init(PageMenu* pm, AppState* app);
+void       page_menu_sync(PageMenu* pm, const AppState* app);
 void       page_menu_layout(PageMenu* pm, int win_w, int win_h);
 void       page_menu_set_error(PageMenu* pm, const wchar_t* err_msg);
 void       page_menu_set_joining(PageMenu* pm, int joining, int timeout_ms);

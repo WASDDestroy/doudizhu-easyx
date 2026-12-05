@@ -246,6 +246,11 @@ STATE <phase> <turn> <landlord> <base> <mult> <top> <n0> <n1> <n2> <ls> <lt> <lm
     - `messages.txt` → key `messages`，type `txt`（每行 `<id>\t<UTF-8 text>`，忽略空行与 `#` 注释，自动兼容 UTF-8 BOM 与 CRLF/LF）
     - 可选 `manifest.txt` → 每行 `<key> <type> <rel_path>`，用于追加或映射自定义相对路径（严禁包含 `..` 路径穿越或绝对路径）。
   - **资源上限**：单文件 `DDZ_RES_MAX_FILE_BYTES = 16 MB`，主题总计 `DDZ_RES_MAX_TOTAL_BYTES = 64 MB`，最大条目数 `DDZ_RES_MAX_ITEMS = 128`，单片重试 `DDZ_RES_MAX_RETRIES = 3`，停滞超时 `DDZ_RES_STALL_TIMEOUT_MS = 15000` ms。
+  - **多资源包优先级叠加**：
+    - 服务端可按优先级从高到低挂载最多 `DDZ_RES_MAX_PACKS = 16` 个主题资源目录（`index 0` 优先级最高，`index N-1` 最低）。
+    - 同名资源 key 以最高优先级资源包为准（被高优先级遮蔽的低优先级条目不计入 `DDZ_RES_MAX_ITEMS` 与 `DDZ_RES_MAX_TOTAL_BYTES` 上限）；高优先级未包含的 key 自动向下回落至低优先级资源包或客户端内置默认资源。
+    - `messages.txt` 遵循同一优先级规则（取包含 `messages` 的最高优先级资源包作为房间 `DdzMessageCatalog`）。
+    - 线缆协议（`RES_POLICY` / `RES_ITEM` / `RES_GET` / `RES_ACK`）保持不变：服务端对外始终下发合并后的单一 `DdzResStore` 与其确定性 `manifest_sha256`。
 
 **`MSG <msg_id> <GLOBAL|FARMERS>` / `MSG <seat> <msg_id> <GLOBAL|FARMERS>`（预设短消息）**：
 - **共享数据源与主题覆盖**：默认从编译期预设数据源（`include/messages.h` + `src/messages.cpp`）载入短消息表；若服务端资源目录提供 `messages.txt`（资源 key `messages`），则服务端与下载该资源的客户端均以该房间的 `DdzMessageCatalog` 为准。

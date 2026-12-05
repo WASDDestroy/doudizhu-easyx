@@ -466,6 +466,7 @@ try {
         "src\gui\widgets\widget_checkbox.cpp",
         "src\gui\widgets\widget_textview.cpp",
         "src\gui\widgets\widget_dropdown.cpp",
+        "src\gui\widgets\widget_pack_list.cpp",
         "src\gui\widgets\widget_card.cpp",
         "src\gui\widgets\widget_hand.cpp",
         "src\gui\widgets\widget_avatar.cpp",

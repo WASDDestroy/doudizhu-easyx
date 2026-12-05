@@ -1814,6 +1814,11 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
     if (s->cfg.bot_seats < 0) s->cfg.bot_seats = 0;
     if (s->cfg.bot_seats > 7) s->cfg.bot_seats = 7;
     s->cfg.res_dir[DDZ_RES_PATH_MAX - 1] = '\0';
+    if (s->cfg.res_dir_count < 0) s->cfg.res_dir_count = 0;
+    if (s->cfg.res_dir_count > DDZ_RES_MAX_PACKS) s->cfg.res_dir_count = DDZ_RES_MAX_PACKS;
+    for (i = 0; i < DDZ_RES_MAX_PACKS; ++i) {
+        s->cfg.res_dirs[i][DDZ_RES_PATH_MAX - 1] = '\0';
+    }
 
     s->res_policy = s->cfg.res_policy;
     if (s->res_policy < DDZ_RES_POLICY_NONE) s->res_policy = DDZ_RES_POLICY_NONE;
@@ -1829,24 +1834,40 @@ DdzServer* ddz_server_new(const DdzServerConfig* cfg)
         return NULL;
     }
 
-    if (s->cfg.res_dir[0] != '\0') {
-        char res_err[256];
-        DdzMessageCatalog* cat_out =
-            (s->res_policy != DDZ_RES_POLICY_NONE) ? &s->msg_catalog : NULL;
-        res_err[0] = '\0';
-        if (ddz_res_store_load_dir(s->res_store, s->cfg.res_dir, cat_out,
-                                   res_err, (int)sizeof(res_err)) != 0) {
-            if (s->res_policy == DDZ_RES_POLICY_REQUIRED) {
-                set_err(res_err[0] ? res_err : "failed to load required resource directory");
-                ddz_res_store_free(s->res_store);
-                free(s);
-                net_shutdown();
-                return NULL;
+    {
+        const char* dir_ptrs[DDZ_RES_MAX_PACKS];
+        int dir_n = 0;
+        if (s->cfg.res_dir_count > 0) {
+            for (i = 0; i < s->cfg.res_dir_count; ++i) {
+                if (s->cfg.res_dirs[i][0] != '\0') {
+                    dir_ptrs[dir_n++] = s->cfg.res_dirs[i];
+                }
             }
-            printf("[res] warning: failed to load resource dir '%s': %s\n",
-                   s->cfg.res_dir, res_err[0] ? res_err : "unknown error");
-            fflush(stdout);
-            ddz_msg_catalog_init_default(&s->msg_catalog);
+        } else if (s->cfg.res_dir[0] != '\0') {
+            dir_ptrs[dir_n++] = s->cfg.res_dir;
+        }
+
+        if (dir_n > 0) {
+            char res_err[256];
+            DdzMessageCatalog* cat_out =
+                (s->res_policy != DDZ_RES_POLICY_NONE) ? &s->msg_catalog : NULL;
+            res_err[0] = '\0';
+            if (ddz_res_store_load_dirs(s->res_store, dir_ptrs, dir_n,
+                                        (s->res_policy == DDZ_RES_POLICY_REQUIRED) ? 1 : 0,
+                                        cat_out,
+                                        res_err, (int)sizeof(res_err)) != 0) {
+                if (s->res_policy == DDZ_RES_POLICY_REQUIRED) {
+                    set_err(res_err[0] ? res_err : "failed to load required resource directory");
+                    ddz_res_store_free(s->res_store);
+                    free(s);
+                    net_shutdown();
+                    return NULL;
+                }
+                printf("[res] warning: failed to load resource dir(s): %s\n",
+                       res_err[0] ? res_err : "unknown error");
+                fflush(stdout);
+                ddz_msg_catalog_init_default(&s->msg_catalog);
+            }
         }
     }
 
@@ -1929,16 +1950,21 @@ int ddz_server_run(DdzServer* s)
     printf("  bots mask = %d, seed = %u%s\n",
                 s->cfg.bot_seats, s->seed_used, s->cfg.seed ? "" : " (time)");
     printf("  res policy = %s", ddz_res_policy_to_str(s->res_policy));
-    if (s->cfg.res_dir[0] != '\0') {
-        int tcount = 0;
-        uint64_t tbytes = 0u;
-        ddz_res_store_theme_totals(s->res_store, &tcount, &tbytes);
-        printf(" (dir=%s, theme_items=%d, theme_bytes=%llu)",
-               s->cfg.res_dir, tcount, (unsigned long long)tbytes);
-    }
-    printf("\n");
-    if (s->cfg.res_dir[0] != '\0' && s->res_policy == DDZ_RES_POLICY_NONE) {
-        printf("  [res] warning: res_dir is set, but res_policy=NONE disables theme distribution\n");
+    {
+        int has_dirs = (s->cfg.res_dir_count > 0 || s->cfg.res_dir[0] != '\0') ? 1 : 0;
+        if (has_dirs) {
+            int tcount = 0;
+            uint64_t tbytes = 0u;
+            const char* first_dir = (s->cfg.res_dir_count > 0) ? s->cfg.res_dirs[0] : s->cfg.res_dir;
+            int pack_n = (s->cfg.res_dir_count > 0) ? s->cfg.res_dir_count : 1;
+            ddz_res_store_theme_totals(s->res_store, &tcount, &tbytes);
+            printf(" (packs=%d, top=%s, theme_items=%d, theme_bytes=%llu)",
+                   pack_n, first_dir, tcount, (unsigned long long)tbytes);
+        }
+        printf("\n");
+        if (has_dirs && s->res_policy == DDZ_RES_POLICY_NONE) {
+            printf("  [res] warning: res_dir is set, but res_policy=NONE disables theme distribution\n");
+        }
     }
     printf("  clients on this LAN connect to %s:%d\n", ip, s->cfg.port);
     printf("  waiting for players... (Ctrl+C to stop)\n");

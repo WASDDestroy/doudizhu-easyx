@@ -25,6 +25,12 @@ typedef struct {
 
 typedef struct DdzResStore DdzResStore;
 
+typedef struct {
+    char key[DDZ_RES_KEY_LEN];
+    char type[DDZ_RES_TYPE_LEN];
+    char path[DDZ_RES_PATH_MAX];
+} DdzResLocalItem;
+
 /* ----------------------------------------------------- Server resource store */
 DdzResStore*       ddz_res_store_new(void);
 void               ddz_res_store_free(DdzResStore* store);
@@ -40,6 +46,37 @@ int                ddz_res_store_load_dir(DdzResStore* store,
                                           const char* dir,
                                           DdzMessageCatalog* msg_catalog_out,
                                           char* err, int err_cap);
+
+/* Loads and merges up to DDZ_RES_MAX_PACKS theme directories in high-to-low
+   priority order (dirs[0] highest). Duplicate keys keep the highest-priority
+   item (shadowed lower-priority items do not count against item/byte limits).
+   If strict_all != 0, any directory error fails atomically without modifying
+   THEME entries. If strict_all == 0, invalid directories are skipped as long as
+   at least one directory succeeds (or dir_count == 0).
+   Returns 0 on success, -1 on error. */
+int                ddz_res_store_load_dirs(DdzResStore* store,
+                                           const char* const* dirs,
+                                           int dir_count,
+                                           int strict_all,
+                                           DdzMessageCatalog* msg_catalog_out,
+                                           char* err, int err_cap);
+
+/* Probes and validates a single theme resource directory without mutating any
+   store. Outputs item count and total byte size on success.
+   Returns 0 on success, -1 on error (writes ASCII reason to err). */
+int                ddz_res_store_probe_dir(const char* dir,
+                                           int* out_items,
+                                           uint64_t* out_bytes,
+                                           char* err, int err_cap);
+
+/* Resolves winning (key, type, full_path) entries across local theme directories
+   in high-to-low priority order (dirs[0] highest), skipping invalid directories.
+   Returns 0 on success, -1 on invalid arguments. */
+int                ddz_res_resolve_local_dirs(const char* const* dirs,
+                                              int dir_count,
+                                              DdzResLocalItem* out_items,
+                                              int cap,
+                                              int* out_count);
 
 /* Inserts or updates a DYNAMIC resource entry (copies data, computes SHA-256).
    Returns 0 on success, -1 on error. */

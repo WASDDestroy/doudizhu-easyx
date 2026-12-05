@@ -21,7 +21,9 @@ typedef struct {
     int      bid_timeout_ms;  /* 叫分超时毫秒；0 = 默认 20000，<0 = 禁用 */
     int      play_timeout_ms; /* 出牌超时毫秒；0 = 默认 30000，<0 = 禁用 */
     int      res_policy;      /* 资源策略 DDZ_RES_POLICY_xxx，默认 0 (NONE) */
-    char     res_dir[DDZ_RES_PATH_MAX]; /* 服务端主题资源目录（空串 = 不提供主题资源） */
+    char     res_dir[DDZ_RES_PATH_MAX]; /* 兼容字段：res_dir_count == 0 时的单主题资源目录 */
+    int      res_dir_count;   /* 0..DDZ_RES_MAX_PACKS；>0 时按 res_dirs[0..res_dir_count-1] 高→低优先级叠加 */
+    char     res_dirs[DDZ_RES_MAX_PACKS][DDZ_RES_PATH_MAX];
 } DdzServerConfig;
 
 typedef struct DdzServer DdzServer;

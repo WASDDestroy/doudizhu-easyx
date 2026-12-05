@@ -102,9 +102,60 @@ static int resolve_default_path(wchar_t* out, int cap)
     return 1;
 }
 
+static int ascii_path_equal_ci(const char* a, const char* b)
+{
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        char ca = *a;
+        char cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca == '/') ca = '\\';
+        if (cb == '/') cb = '\\';
+        if (ca != cb) return 0;
+        ++a;
+        ++b;
+    }
+    return (*a == '\0' && *b == '\0') ? 1 : 0;
+}
+
+static void clean_pack_path(char* p)
+{
+    int i;
+    size_t len;
+    if (!p) return;
+    p[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
+    for (i = 0; p[i] != '\0'; ++i) {
+        if (p[i] == '\r' || p[i] == '\n') {
+            p[i] = '\0';
+            break;
+        }
+    }
+    len = strlen(p);
+    while (len > 0u && (p[len - 1u] == ' ' || p[len - 1u] == '\t')) {
+        p[len - 1u] = '\0';
+        --len;
+    }
+    if (len > 3u && (p[len - 1u] == '\\' || p[len - 1u] == '/')) {
+        p[len - 1u] = '\0';
+    }
+}
+
 static void load_from_stream(FILE* fp, AppSettings* s)
 {
     char line[1024];
+    char legacy_res_dir[DDZ_SETTINGS_RES_DIR_CAP];
+    char loaded_packs[DDZ_SETTINGS_MAX_RES_PACKS][DDZ_SETTINGS_RES_DIR_CAP];
+    int  loaded_present[DDZ_SETTINGS_MAX_RES_PACKS];
+    int  saw_pack_key = 0;
+    int  saw_lan_use = 0;
+    int  legacy_policy = -1;
+    int  i;
+
+    legacy_res_dir[0] = '\0';
+    memset(loaded_packs, 0, sizeof(loaded_packs));
+    memset(loaded_present, 0, sizeof(loaded_present));
+
     while (fgets(line, sizeof(line), fp) != NULL) {
         char* p = trim_inplace(line);
         char* eq;
@@ -147,13 +198,61 @@ static void load_from_stream(FILE* fp, AppSettings* s)
         } else if (strcmp(key, "user_id") == 0) {
             strncpy(s->user_id, val, DDZ_SETTINGS_USER_ID_CAP - 1);
             s->user_id[DDZ_SETTINGS_USER_ID_CAP - 1] = '\0';
+        } else if (strcmp(key, "res_pack_count") == 0) {
+            s->res_pack_count = atoi(val);
+            saw_pack_key = 1;
+        } else if (strncmp(key, "res_pack_", 9) == 0 &&
+                   key[9] >= '0' && key[9] <= '9') {
+            int idx = atoi(key + 9);
+            if (idx >= 0 && idx < DDZ_SETTINGS_MAX_RES_PACKS) {
+                strncpy(loaded_packs[idx], val, DDZ_SETTINGS_RES_DIR_CAP - 1);
+                loaded_packs[idx][DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
+                loaded_present[idx] = 1;
+                saw_pack_key = 1;
+            }
+        } else if (strcmp(key, "lan_use_res_packs") == 0) {
+            s->lan_use_res_packs = atoi(val);
+            saw_lan_use = 1;
         } else if (strcmp(key, "res_dir") == 0) {
-            strncpy(s->res_dir, val, DDZ_SETTINGS_RES_DIR_CAP - 1);
-            s->res_dir[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
+            strncpy(legacy_res_dir, val, DDZ_SETTINGS_RES_DIR_CAP - 1);
+            legacy_res_dir[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
         } else if (strcmp(key, "res_policy") == 0) {
-            s->res_policy = atoi(val);
+            legacy_policy = atoi(val);
+            s->res_policy = legacy_policy;
         }
     }
+
+    if (saw_pack_key) {
+        int out_n = 0;
+        int limit = s->res_pack_count;
+        if (limit < 0) limit = 0;
+        if (limit > DDZ_SETTINGS_MAX_RES_PACKS) limit = DDZ_SETTINGS_MAX_RES_PACKS;
+        memset(s->res_packs, 0, sizeof(s->res_packs));
+        for (i = 0; i < DDZ_SETTINGS_MAX_RES_PACKS && out_n < limit; ++i) {
+            if (loaded_present[i] && loaded_packs[i][0] != '\0') {
+                snprintf(s->res_packs[out_n], DDZ_SETTINGS_RES_DIR_CAP, "%s", loaded_packs[i]);
+                ++out_n;
+            }
+        }
+        /* Handle rare case where res_pack_<i> exists without res_pack_count */
+        if (limit == 0) {
+            for (i = 0; i < DDZ_SETTINGS_MAX_RES_PACKS; ++i) {
+                if (loaded_present[i] && loaded_packs[i][0] != '\0') {
+                    snprintf(s->res_packs[out_n], DDZ_SETTINGS_RES_DIR_CAP, "%s", loaded_packs[i]);
+                    ++out_n;
+                }
+            }
+        }
+        s->res_pack_count = out_n;
+    } else if (legacy_res_dir[0] != '\0') {
+        memset(s->res_packs, 0, sizeof(s->res_packs));
+        snprintf(s->res_packs[0], DDZ_SETTINGS_RES_DIR_CAP, "%s", legacy_res_dir);
+        s->res_pack_count = 1;
+        if (!saw_lan_use && legacy_policy > 0) {
+            s->lan_use_res_packs = 1;
+        }
+    }
+
     settings_store_sanitize(s);
 }
 
@@ -161,6 +260,7 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
 {
     AppSettings clean;
     int rc;
+    int i;
     if (!fp || !s) return 0;
     clean = *s;
     settings_store_sanitize(&clean);
@@ -178,7 +278,8 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  "monitor_device=%s\n"
                  "avatar_path=%s\n"
                  "user_id=%s\n"
-                 "res_dir=%s\n"
+                 "res_pack_count=%d\n"
+                 "lan_use_res_packs=%d\n"
                  "res_policy=%d\n",
                  clean.music_volume,
                  clean.sfx_volume,
@@ -193,9 +294,16 @@ static int save_to_stream(FILE* fp, const AppSettings* s)
                  clean.monitor_device,
                  clean.avatar_path,
                  clean.user_id,
-                 clean.res_dir,
+                 clean.res_pack_count,
+                 clean.lan_use_res_packs,
                  clean.res_policy);
-    return (rc > 0) ? 1 : 0;
+    if (rc <= 0) return 0;
+    for (i = 0; i < clean.res_pack_count; ++i) {
+        if (fprintf(fp, "res_pack_%d=%s\n", i, clean.res_packs[i]) <= 0) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 void settings_store_defaults(AppSettings* s)
@@ -214,13 +322,16 @@ void settings_store_defaults(AppSettings* s)
     s->monitor_device[0] = '\0';
     s->avatar_path[0] = '\0';
     generate_user_id(s->user_id, DDZ_SETTINGS_USER_ID_CAP);
-    s->res_dir[0] = '\0';
-    s->res_policy = 0;
+    memset(s->res_packs, 0, sizeof(s->res_packs));
+    s->res_pack_count = 0;
+    s->lan_use_res_packs = 0;
+    s->res_policy = 1;
 }
 
 void settings_store_sanitize(AppSettings* s)
 {
     int i;
+    int out_n = 0;
     if (!s) return;
     s->music_volume = clamp_int(s->music_volume, 0, 100);
     s->sfx_volume = clamp_int(s->sfx_volume, 0, 100);
@@ -253,14 +364,33 @@ void settings_store_sanitize(AppSettings* s)
     if (!is_valid_user_id(s->user_id)) {
         generate_user_id(s->user_id, DDZ_SETTINGS_USER_ID_CAP);
     }
-    s->res_dir[DDZ_SETTINGS_RES_DIR_CAP - 1] = '\0';
-    for (i = 0; s->res_dir[i] != '\0'; ++i) {
-        if (s->res_dir[i] == '\r' || s->res_dir[i] == '\n') {
-            s->res_dir[i] = '\0';
-            break;
+
+    s->res_pack_count = clamp_int(s->res_pack_count, 0, DDZ_SETTINGS_MAX_RES_PACKS);
+    for (i = 0; i < s->res_pack_count; ++i) {
+        int j;
+        int dup = 0;
+        clean_pack_path(s->res_packs[i]);
+        if (s->res_packs[i][0] == '\0') continue;
+        for (j = 0; j < out_n; ++j) {
+            if (ascii_path_equal_ci(s->res_packs[j], s->res_packs[i])) {
+                dup = 1;
+                break;
+            }
         }
+        if (dup) continue;
+        if (out_n != i) {
+            snprintf(s->res_packs[out_n], DDZ_SETTINGS_RES_DIR_CAP, "%s", s->res_packs[i]);
+        }
+        ++out_n;
     }
-    s->res_policy = clamp_int(s->res_policy, 0, 2);
+    s->res_pack_count = out_n;
+    for (i = out_n; i < DDZ_SETTINGS_MAX_RES_PACKS; ++i) {
+        s->res_packs[i][0] = '\0';
+    }
+
+    s->lan_use_res_packs = s->lan_use_res_packs ? 1 : 0;
+    if (s->res_policy < 1) s->res_policy = 1;
+    if (s->res_policy > 2) s->res_policy = 2;
 }
 
 int settings_store_load(AppSettings* s)

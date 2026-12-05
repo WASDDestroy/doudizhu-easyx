@@ -41,6 +41,7 @@
 #define TEST_RES_PORT_OPT_WARN    19617
 #define TEST_RES_PORT_CACHE_HIT   19618
 #define TEST_RES_PORT_PROFILE     19619
+#define TEST_RES_PORT_MULTIPACK   19620
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -1683,6 +1684,202 @@ static void test_scenario_10_independent_user_id(void)
     remove_dir_recursive(cache_dir);
 }
 
+static void test_scenario_11_multipack_priority(void)
+{
+    char pack_high[256];
+    char pack_low[256];
+    char pack_missing[256];
+    char cache_dir[256];
+    char sub[512];
+    char err[256];
+    const char* dirs_hl[2];
+    const char* dirs_lh[2];
+    const char* dirs_with_missing[2];
+    DdzResStore* store;
+    DdzMessageCatalog cat;
+    const DdzResEntry* e_bg;
+    const DdzResEntry* e_c0;
+    const DdzResEntry* e_c1;
+    const DdzResEntry* e_sfx;
+    char sha_hl[DDZ_RES_SHA256_HEX_LEN + 1];
+    char sha_lh[DDZ_RES_SHA256_HEX_LEN + 1];
+    int probe_items = 0;
+    uint64_t probe_bytes = 0u;
+    DdzResLocalItem* local_items;
+    int local_cnt = 0;
+    int i;
+    int saw_bg_from_high = 0;
+    int saw_c1_from_low = 0;
+    DdzServerConfig cfg;
+    DdzServer* srv;
+    DdzClient* cli;
+    DWORD t0;
+    char msg_buf[128];
+
+    printf("[resources 11] multi-pack priority stacking, probe, resolve & server sync\n");
+
+    snprintf(pack_high, sizeof(pack_high), "build\\test_res_pack_high_%lu",
+             (unsigned long)GetCurrentProcessId());
+    snprintf(pack_low, sizeof(pack_low), "build\\test_res_pack_low_%lu",
+             (unsigned long)GetCurrentProcessId());
+    snprintf(pack_missing, sizeof(pack_missing), "build\\test_res_pack_missing_%lu",
+             (unsigned long)GetCurrentProcessId());
+    snprintf(cache_dir, sizeof(cache_dir), "build\\test_res_cache_mp_%lu",
+             (unsigned long)GetCurrentProcessId());
+
+    remove_dir_recursive(pack_high);
+    remove_dir_recursive(pack_low);
+    remove_dir_recursive(pack_missing);
+    remove_dir_recursive(cache_dir);
+
+    CreateDirectoryA(pack_high, NULL);
+    snprintf(sub, sizeof(sub), "%s\\table", pack_high); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\cards", pack_high); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\table\\bg.bmp", pack_high);
+    check(write_small_bmp_file(sub, 16, 16, 200, 10, 10) == 1, "high pack table/bg.bmp");
+    snprintf(sub, sizeof(sub), "%s\\cards\\0.bmp", pack_high);
+    check(write_small_bmp_file(sub, 12, 16, 220, 40, 40) == 1, "high pack cards/0.bmp");
+    snprintf(sub, sizeof(sub), "%s\\messages.txt", pack_high);
+    check(write_bytes_file(sub, (const unsigned char*)"1\tHighMsg\n", 10u) == 1,
+          "high pack messages.txt");
+
+    CreateDirectoryA(pack_low, NULL);
+    snprintf(sub, sizeof(sub), "%s\\table", pack_low); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\cards", pack_low); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\audio", pack_low); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\audio\\sfx", pack_low); CreateDirectoryA(sub, NULL);
+    snprintf(sub, sizeof(sub), "%s\\table\\bg.bmp", pack_low);
+    check(write_small_bmp_file(sub, 20, 20, 10, 200, 10) == 1, "low pack table/bg.bmp");
+    snprintf(sub, sizeof(sub), "%s\\cards\\1.bmp", pack_low);
+    check(write_small_bmp_file(sub, 12, 16, 20, 220, 40) == 1, "low pack cards/1.bmp");
+    snprintf(sub, sizeof(sub), "%s\\audio\\sfx\\play.wav", pack_low);
+    check(write_pcm16_wav_file(sub, 256, 3) == 1, "low pack audio/sfx/play.wav");
+    snprintf(sub, sizeof(sub), "%s\\messages.txt", pack_low);
+    check(write_bytes_file(sub, (const unsigned char*)"1\tLowMsg\n", 9u) == 1,
+          "low pack messages.txt");
+
+    /* 1. Probe valid & missing dirs */
+    check(ddz_res_store_probe_dir(pack_high, &probe_items, &probe_bytes, err, (int)sizeof(err)) == 0,
+          "probe valid pack_high succeeds");
+    check(probe_items == 3 && probe_bytes > 0u, "probe pack_high reports 3 items and >0 bytes");
+    check(ddz_res_store_probe_dir(pack_missing, &probe_items, &probe_bytes, err, (int)sizeof(err)) != 0,
+          "probe missing pack fails");
+
+    /* 2. High -> Low merge */
+    store = ddz_res_store_new();
+    check(store != NULL, "res_store_new for multipack");
+    dirs_hl[0] = pack_high;
+    dirs_hl[1] = pack_low;
+    check(ddz_res_store_load_dirs(store, dirs_hl, 2, 1, &cat, err, (int)sizeof(err)) == 0,
+          "load_dirs [high, low] succeeds");
+
+    e_bg = ddz_res_store_find(store, "table.bg");
+    e_c0 = ddz_res_store_find(store, "cards.0");
+    e_c1 = ddz_res_store_find(store, "cards.1");
+    e_sfx = ddz_res_store_find(store, "audio.sfx.play");
+    check(e_bg != NULL && e_bg->size == (uint64_t)(54 + 16 * 16 * 3),
+          "high pack table.bg overrides low pack table.bg");
+    check(e_c0 != NULL && e_c1 != NULL && e_sfx != NULL,
+          "merged store retains unique keys from both packs");
+    check(strcmp(ddz_msg_catalog_text(&cat, 1), "HighMsg") == 0,
+          "high pack messages.txt wins");
+    snprintf(sha_hl, sizeof(sha_hl), "%s", ddz_res_store_manifest_sha256(store));
+
+    /* 3. Reversed priority Low -> High flips winners and manifest SHA */
+    dirs_lh[0] = pack_low;
+    dirs_lh[1] = pack_high;
+    check(ddz_res_store_load_dirs(store, dirs_lh, 2, 1, &cat, err, (int)sizeof(err)) == 0,
+          "load_dirs [low, high] succeeds");
+    e_bg = ddz_res_store_find(store, "table.bg");
+    check(e_bg != NULL && e_bg->size == (uint64_t)(54 + 20 * 20 * 3),
+          "swapped priority lets low pack table.bg win");
+    check(strcmp(ddz_msg_catalog_text(&cat, 1), "LowMsg") == 0,
+          "swapped priority lets low pack messages.txt win");
+    snprintf(sha_lh, sizeof(sha_lh), "%s", ddz_res_store_manifest_sha256(store));
+    check(strcmp(sha_hl, sha_lh) != 0, "swapping pack priority changes manifest_sha256");
+
+    /* 4. strict_all=1 fails on missing pack without mutating store; strict_all=0 skips missing pack */
+    dirs_with_missing[0] = pack_missing;
+    dirs_with_missing[1] = pack_high;
+    check(ddz_res_store_load_dirs(store, dirs_with_missing, 2, 1, &cat, err, (int)sizeof(err)) != 0,
+          "strict_all=1 fails when a pack is missing");
+    check(strcmp(ddz_res_store_manifest_sha256(store), sha_lh) == 0,
+          "failed strict load_dirs leaves store untouched");
+    check(ddz_res_store_load_dirs(store, dirs_with_missing, 2, 0, &cat, err, (int)sizeof(err)) == 0,
+          "strict_all=0 skips missing pack and loads valid pack");
+    check(ddz_res_store_find(store, "cards.0") != NULL &&
+          ddz_res_store_find(store, "cards.1") == NULL,
+          "strict_all=0 merged only surviving valid pack");
+
+    /* 5. ddz_res_resolve_local_dirs */
+    local_items = (DdzResLocalItem*)calloc(DDZ_RES_MAX_ITEMS, sizeof(DdzResLocalItem));
+    check(local_items != NULL, "alloc local_items");
+    check(ddz_res_resolve_local_dirs(dirs_hl, 2, local_items, DDZ_RES_MAX_ITEMS, &local_cnt) == 0,
+          "resolve_local_dirs succeeds");
+    check(local_cnt == 5, "resolve_local_dirs yields 5 unique merged keys");
+    for (i = 0; i < local_cnt; ++i) {
+        if (strcmp(local_items[i].key, "table.bg") == 0 &&
+            strstr(local_items[i].path, "pack_high") != NULL) {
+            saw_bg_from_high = 1;
+        }
+        if (strcmp(local_items[i].key, "cards.1") == 0 &&
+            strstr(local_items[i].path, "pack_low") != NULL) {
+            saw_c1_from_low = 1;
+        }
+    }
+    check(saw_bg_from_high && saw_c1_from_low,
+          "resolve_local_dirs attributes winning paths to right packs");
+    free(local_items);
+    ddz_res_store_free(store);
+
+    /* 6. End-to-end server + client sync with multi-pack DdzServerConfig */
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = TEST_RES_PORT_MULTIPACK;
+    cfg.bot_seats = 6;
+    cfg.res_policy = DDZ_RES_POLICY_REQUIRED;
+    cfg.res_dir_count = 2;
+    snprintf(cfg.res_dirs[0], sizeof(cfg.res_dirs[0]), "%s", pack_high);
+    snprintf(cfg.res_dirs[1], sizeof(cfg.res_dirs[1]), "%s", pack_low);
+
+    srv = ddz_server_new(&cfg);
+    check(srv != NULL, "server starts with multi-pack DdzServerConfig");
+    check(ddz_server_start_async(srv) == 0, "multi-pack server start_async");
+    Sleep(40);
+
+    cli = ddz_client_new();
+    check(cli != NULL, "client_new for multipack");
+    ddz_client_set_cache_dir(cli, cache_dir);
+    check(ddz_client_connect_async(cli, "127.0.0.1", TEST_RES_PORT_MULTIPACK, "mpUser", 4000) == 0,
+          "client connect_async to multipack server");
+
+    t0 = GetTickCount();
+    while ((int)(GetTickCount() - t0) < 5000) {
+        DdzEvent ev[8];
+        int n = ddz_client_poll(cli, ev, 8);
+        if (n < 0) break;
+        if (ddz_client_my_seat(cli) >= 0) break;
+        Sleep(10);
+    }
+    check(ddz_client_my_seat(cli) >= 0, "client joined multipack REQUIRED server");
+    check(ddz_client_res_path(cli, "table.bg", msg_buf, (int)sizeof(msg_buf)) > 0 &&
+          ddz_client_res_path(cli, "cards.0", msg_buf, (int)sizeof(msg_buf)) > 0 &&
+          ddz_client_res_path(cli, "cards.1", msg_buf, (int)sizeof(msg_buf)) > 0 &&
+          ddz_client_res_path(cli, "audio.sfx.play", msg_buf, (int)sizeof(msg_buf)) > 0,
+          "client received merged resources from both packs");
+    msg_buf[0] = '\0';
+    check(ddz_client_msg_text(cli, 1, msg_buf, (int)sizeof(msg_buf)) > 0 &&
+          strcmp(msg_buf, "HighMsg") == 0,
+          "client adopted HighMsg from higher-priority pack");
+
+    ddz_client_free(cli);
+    ddz_server_stop(srv);
+    ddz_server_free(srv);
+    remove_dir_recursive(pack_high);
+    remove_dir_recursive(pack_low);
+    remove_dir_recursive(pack_missing);
+    remove_dir_recursive(cache_dir);
+}
+
 int main(void)
 {
     char theme_dir[256];
@@ -1706,6 +1903,7 @@ int main(void)
     test_scenario_7_optional_warning_fallback();
     test_scenario_8_and_9_cache();
     test_scenario_10_independent_user_id();
+    test_scenario_11_multipack_priority();
 
     remove_dir_recursive(theme_dir);
     net_shutdown();

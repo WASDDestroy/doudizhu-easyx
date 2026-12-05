@@ -959,12 +959,19 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     DdzServerConfig cfg;
     int port = base_port;
     int tries = try_fallback ? 10 : 1;
+    int use_packs = 0;
     int i;
 
     page_game_stop(pg, app);
     reset_table_state(pg);
     app->is_hosting_lan = is_hosting_lan ? 1 : 0;
     pg->auto_ready = auto_ready;
+
+    if (app->is_hosting_lan) {
+        use_packs = (app->settings.lan_use_res_packs && app->settings.res_pack_count > 0) ? 1 : 0;
+    } else {
+        use_packs = (app->settings.res_pack_count > 0) ? 1 : 0;
+    }
 
     for (i = 0; i < tries; ++i) {
         memset(&cfg, 0, sizeof(cfg));
@@ -973,12 +980,31 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
         cfg.first_bidder = -1;
         cfg.seed = 0;
         cfg.verbose = 0;
-        if (app->is_hosting_lan) {
-            cfg.res_policy = app->settings.res_policy;
-            snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", app->settings.res_dir);
+        if (use_packs) {
+            int p;
+            int n = app->settings.res_pack_count;
+            if (n > DDZ_RES_MAX_PACKS) n = DDZ_RES_MAX_PACKS;
+            cfg.res_policy = app->is_hosting_lan
+                           ? ((app->settings.res_policy == DDZ_RES_POLICY_REQUIRED)
+                                  ? DDZ_RES_POLICY_REQUIRED
+                                  : DDZ_RES_POLICY_OPTIONAL)
+                           : DDZ_RES_POLICY_OPTIONAL;
+            for (p = 0; p < n; ++p) {
+                if (app->settings.res_packs[p][0] != '\0') {
+                    snprintf(cfg.res_dirs[cfg.res_dir_count],
+                             sizeof(cfg.res_dirs[0]), "%s",
+                             app->settings.res_packs[p]);
+                    if (cfg.res_dir_count == 0) {
+                        snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s",
+                                 app->settings.res_packs[p]);
+                    }
+                    cfg.res_dir_count++;
+                }
+            }
         } else {
             cfg.res_policy = DDZ_RES_POLICY_NONE;
             cfg.res_dir[0] = '\0';
+            cfg.res_dir_count = 0;
         }
         app->local_server = ddz_server_new(&cfg);
         if (app->local_server) {
@@ -990,13 +1016,13 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
     if (!app->local_server) {
         if (err_buf && err_cap > 0) {
             const char* srv_err = ddz_server_last_error();
-            if (app->is_hosting_lan && app->settings.res_dir[0] != '\0' &&
+            if (use_packs &&
                 srv_err && srv_err[0] != '\0' &&
                 strstr(srv_err, "bind") == NULL && strstr(srv_err, "listen") == NULL) {
                 wchar_t werr[96];
                 ui_utf8_to_wide(srv_err, werr, 96);
-                swprintf(err_buf, err_cap, L"资源目录加载失败: %ls",
-                         werr[0] ? werr : L"请检查目录内容");
+                swprintf(err_buf, err_cap, L"资源包加载失败: %ls",
+                         werr[0] ? werr : L"请检查设置中的资源包目录");
             } else {
                 swprintf(err_buf, err_cap, L"本地服务端启动失败 (端口 %d 被占用)", base_port);
             }
@@ -1037,9 +1063,9 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
 
     widget_hand_set_anim_enabled(&pg->hand, app->settings.anim_enabled);
     if (app->is_hosting_lan &&
-        app->settings.res_dir[0] != '\0' &&
-        app->settings.res_policy == DDZ_RES_POLICY_NONE) {
-        show_toast(pg, L"资源策略为「无需下载」，未启用资源包");
+        app->settings.lan_use_res_packs &&
+        app->settings.res_pack_count <= 0) {
+        show_toast(pg, L"未加载资源包，已以标准模式创建房间");
     }
     return 1;
 }
@@ -1190,7 +1216,9 @@ JoinPollResult page_game_poll_join(PageGame* pg, AppState* app, wchar_t* err_buf
     if (got_connected) {
         pg->join_in_progress = 0;
         if (!pg->res_applied) {
-            res_gui_apply_from_client(app->client);
+            int allow_fallback = (!app->is_hosting_lan && app->local_server == NULL &&
+                                  app->settings.lan_use_res_packs) ? 1 : 0;
+            res_gui_apply_session(app->client, &app->settings, allow_fallback);
             pg->res_applied = 1;
         }
         layout_chat_panel(pg, active_msg_count(app));
@@ -1268,7 +1296,11 @@ void page_game_stop(PageGame* pg, AppState* app)
         }
     }
     avatar_gui_clear_all_seats();
-    res_gui_reset_defaults();
+    if (app && app->running) {
+        res_gui_apply_local_packs(&app->settings);
+    } else {
+        res_gui_reset_defaults();
+    }
 }
 
 void page_game_on_return_from_settings(PageGame* pg)
@@ -1290,7 +1322,9 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         refresh_seat_names(pg, app->client);
         refresh_seat_user_ids(pg, app);
         if (!pg->res_applied) {
-            res_gui_apply_from_client(app->client);
+            int allow_fallback = (!app->is_hosting_lan && app->local_server == NULL &&
+                                  app->settings.lan_use_res_packs) ? 1 : 0;
+            res_gui_apply_session(app->client, &app->settings, allow_fallback);
             pg->res_applied = 1;
             layout_chat_panel(pg, active_msg_count(app));
             populate_res_warning_banner(pg, app->client);
@@ -1644,12 +1678,15 @@ static void handle_ddz_event(PageGame* pg, AppState* app, const DdzEvent* e)
         populate_res_warning_banner(pg, app->client);
         break;
 
-    case DDZ_EV_RES_READY:
-        res_gui_apply_from_client(app->client);
+    case DDZ_EV_RES_READY: {
+        int allow_fallback = (!app->is_hosting_lan && app->local_server == NULL &&
+                              app->settings.lan_use_res_packs) ? 1 : 0;
+        res_gui_apply_session(app->client, &app->settings, allow_fallback);
         pg->res_applied = 1;
         layout_chat_panel(pg, active_msg_count(app));
         populate_res_warning_banner(pg, app->client);
         break;
+    }
 
     case DDZ_EV_PROFILE:
         if (e->seat >= 0 && e->seat < DDZ_NUM_SEATS) {

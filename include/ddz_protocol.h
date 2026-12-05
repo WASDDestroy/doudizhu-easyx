@@ -35,6 +35,7 @@
 #define DDZ_RES_MAX_RETRIES       3
 #define DDZ_RES_STALL_TIMEOUT_MS  15000
 #define DDZ_RES_PATH_MAX          512
+#define DDZ_RES_MAX_PACKS         16
 
 /* ------------------------------------------------------------- 头像 */
 #define DDZ_AVATAR_SIZE           256

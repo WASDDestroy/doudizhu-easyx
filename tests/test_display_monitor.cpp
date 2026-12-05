@@ -357,6 +357,11 @@ static void test_settings_roundtrip(void)
     s1.monitor_device[DDZ_SETTINGS_MONITOR_DEV_CAP - 1] = '\0';
     strncpy(s1.avatar_path, "C:\\avatars\\hero_avatar.bmp", DDZ_SETTINGS_AVATAR_PATH_CAP - 1);
     s1.avatar_path[DDZ_SETTINGS_AVATAR_PATH_CAP - 1] = '\0';
+    s1.res_pack_count = 2;
+    strncpy(s1.res_packs[0], "C:\\packs\\high_theme", DDZ_SETTINGS_RES_DIR_CAP - 1);
+    strncpy(s1.res_packs[1], "D:\\packs\\low_theme", DDZ_SETTINGS_RES_DIR_CAP - 1);
+    s1.lan_use_res_packs = 1;
+    s1.res_policy = 2;
 
     check(settings_store_save_file(&s1, tmp_path) == 1,
           "save settings with monitor preference");
@@ -374,11 +379,19 @@ static void test_settings_roundtrip(void)
           "monitor_idx and monitor_device round-trip");
     check(strcmp(s2.avatar_path, "C:\\avatars\\hero_avatar.bmp") == 0,
           "avatar_path round-trip");
+    check(s2.res_pack_count == 2 &&
+          strcmp(s2.res_packs[0], "C:\\packs\\high_theme") == 0 &&
+          strcmp(s2.res_packs[1], "D:\\packs\\low_theme") == 0,
+          "res_packs priority order round-trip");
+    check(s2.lan_use_res_packs == 1 && s2.res_policy == 2,
+          "lan_use_res_packs and res_policy round-trip");
 
-    /* Legacy INI without monitor keys defaults to auto */
+    /* Legacy INI without monitor keys defaults to auto and migrates res_dir */
     fp = fopen(legacy_path, "wb");
     if (fp) {
-        fprintf(fp, "music_volume=55\nsfx_volume=66\nscreen_mode=2\n");
+        fprintf(fp,
+                "music_volume=55\nsfx_volume=66\nscreen_mode=2\n"
+                "res_dir=C:\\old_pack\\\nres_policy=2\n");
         fclose(fp);
     }
     check(settings_store_load_file(&s2, legacy_path) == 1,
@@ -393,6 +406,26 @@ static void test_settings_roundtrip(void)
           "legacy settings default to auto monitor");
     check(s2.screen_mode == 2 && s2.music_volume == 55,
           "legacy settings preserve other fields");
+    check(s2.res_pack_count == 1 &&
+          strcmp(s2.res_packs[0], "C:\\old_pack") == 0 &&
+          s2.lan_use_res_packs == 1 && s2.res_policy == 2,
+          "legacy res_dir and res_policy migrate cleanly");
+
+    /* Sanitize res_packs deduplication, CRLF stripping, and res_policy bounds */
+    s2.res_pack_count = 3;
+    strncpy(s2.res_packs[0], "C:\\Packs\\ThemeA\\", DDZ_SETTINGS_RES_DIR_CAP - 1);
+    strncpy(s2.res_packs[1], "c:/packs/themea\r\njunk=1", DDZ_SETTINGS_RES_DIR_CAP - 1);
+    strncpy(s2.res_packs[2], "D:\\Packs\\ThemeB", DDZ_SETTINGS_RES_DIR_CAP - 1);
+    s2.res_policy = 0;
+    s2.lan_use_res_packs = 7;
+    settings_store_sanitize(&s2);
+    check(s2.res_pack_count == 2 &&
+          strcmp(s2.res_packs[0], "C:\\Packs\\ThemeA") == 0 &&
+          strcmp(s2.res_packs[1], "D:\\Packs\\ThemeB") == 0 &&
+          s2.res_packs[2][0] == '\0',
+          "sanitize deduplicates res_packs case-insensitively keeping highest priority");
+    check(s2.res_policy == 1 && s2.lan_use_res_packs == 1,
+          "sanitize clamps res_policy to [1,2] and normalizes lan_use_res_packs");
 
     /* Sanitize out-of-range ui_scale_pct */
     s2.ui_scale_pct = 20;

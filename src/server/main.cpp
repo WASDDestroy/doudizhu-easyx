@@ -22,11 +22,11 @@ static void print_usage(void)
         "  --seed <n>            洗牌种子，0 表示用时间（默认 0，固定可复现对局）\n"
         "  --bid-timeout <s>     叫分超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
         "  --play-timeout <s>    出牌超时秒数（0=默认 %d，-1=禁用，1..3600）\n"
-        "  --res-dir <path>      服务端主题资源目录（默认空，不提供主题资源）\n"
+        "  --res-dir <path>      服务端主题资源目录（可重复多次，按出现顺序高→低优先级，最多 %d 个）\n"
         "  --res-policy <mode>   资源下载策略：none|optional|required（默认 none）\n"
         "  --verbose             打印每条收发\n"
         "  -h, --help            显示本帮助\n",
-        DDZ_DEFAULT_PORT, DDZ_BID_TIMEOUT_SEC, DDZ_PLAY_TIMEOUT_SEC);
+        DDZ_DEFAULT_PORT, DDZ_BID_TIMEOUT_SEC, DDZ_PLAY_TIMEOUT_SEC, DDZ_RES_MAX_PACKS);
 }
 
 int main(int argc, char** argv)
@@ -65,7 +65,15 @@ int main(int argc, char** argv)
                 printf("res dir path too long\n");
                 return 2;
             }
-            snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", dir);
+            if (cfg.res_dir_count >= DDZ_RES_MAX_PACKS) {
+                printf("too many --res-dir packs (max %d)\n", DDZ_RES_MAX_PACKS);
+                return 2;
+            }
+            snprintf(cfg.res_dirs[cfg.res_dir_count], sizeof(cfg.res_dirs[0]), "%s", dir);
+            if (cfg.res_dir_count == 0) {
+                snprintf(cfg.res_dir, sizeof(cfg.res_dir), "%s", dir);
+            }
+            cfg.res_dir_count++;
         } else if (strcmp(a, "--res-policy") == 0 && i + 1 < argc) {
             const char* pol = argv[++i];
             int parsed = DDZ_RES_POLICY_NONE;

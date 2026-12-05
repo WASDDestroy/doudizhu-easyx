@@ -3,6 +3,7 @@
 
 #include "ui_common.h"
 #include "ddz_client.h"
+#include "settings_store.h"
 #include "widgets/widget_button.h"
 
 #include <stdint.h>
@@ -15,6 +16,17 @@
 /* Clears previous overrides and applies all ready resources from cli
    (audio.bgm, audio.sfx.<name>, table.bg, cards.back, cards.<0..53>). */
 void           res_gui_apply_from_client(DdzClient* cli);
+
+/* Clears previous overrides and applies locally loaded resource packs
+   (high-to-low priority in settings->res_packs) for menu/preview audio & cards. */
+void           res_gui_apply_local_packs(const AppSettings* settings);
+
+/* Clears previous overrides and applies session resources:
+   if allow_local_fallback != 0, applies local packs first as fallback layer,
+   then applies server-synced resources from cli on top so server always wins. */
+void           res_gui_apply_session(DdzClient* cli,
+                                     const AppSettings* settings,
+                                     int allow_local_fallback);
 
 /* Restores built-in BGM, SFX, vector cards, and green felt table background. */
 void           res_gui_reset_defaults(void);
