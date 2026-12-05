@@ -953,7 +953,8 @@ void page_game_layout(PageGame* pg, int win_w, int win_h)
 
 static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_mask,
                                           int base_port, int try_fallback,
-                                          int auto_ready, wchar_t* err_buf, int err_cap)
+                                          int auto_ready, int is_hosting_lan,
+                                          wchar_t* err_buf, int err_cap)
 {
     DdzServerConfig cfg;
     int port = base_port;
@@ -962,6 +963,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
 
     page_game_stop(pg, app);
     reset_table_state(pg);
+    app->is_hosting_lan = is_hosting_lan ? 1 : 0;
     pg->auto_ready = auto_ready;
 
     for (i = 0; i < tries; ++i) {
@@ -999,6 +1001,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
                 swprintf(err_buf, err_cap, L"本地服务端启动失败 (端口 %d 被占用)", base_port);
             }
         }
+        app->is_hosting_lan = 0;
         return 0;
     }
 
@@ -1038,8 +1041,7 @@ static int start_local_server_and_connect(PageGame* pg, AppState* app, int bot_m
 
 int page_game_start_single(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
 {
-    app->is_hosting_lan = 0;
-    return start_local_server_and_connect(pg, app, 6, 19527, 1, 1, err_buf, err_cap);
+    return start_local_server_and_connect(pg, app, 6, 19527, 1, 1, 0, err_buf, err_cap);
 }
 
 int page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_cap)
@@ -1047,8 +1049,7 @@ int page_game_start_host(PageGame* pg, AppState* app, wchar_t* err_buf, int err_
     int mask = 0;
     if (app->lan.host_bot_count == 1) mask = 4;      /* Seat 2 is bot */
     else if (app->lan.host_bot_count >= 2) mask = 6; /* Seats 1, 2 are bots */
-    app->is_hosting_lan = 1;
-    return start_local_server_and_connect(pg, app, mask, app->lan.port, 0, 0, err_buf, err_cap);
+    return start_local_server_and_connect(pg, app, mask, app->lan.port, 0, 0, 1, err_buf, err_cap);
 }
 
 static void format_connect_error_zh(const char* ip, int port, const char* raw_err,
